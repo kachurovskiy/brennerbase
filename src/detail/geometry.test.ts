@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import {shell,pointInPolygon,disposeObject} from './geometry';
 import {TunnelModel} from './tunnel-model';
 import {SurfaceModel} from './surface-model';
+import {woodlandTrees} from './woodland';
+import type {SurfaceData} from './types';
 import {readState,stateHash} from '../state';
 
 describe('physical inspection model',()=>{
@@ -25,9 +27,28 @@ describe('physical inspection model',()=>{
     const polygon=[[0,0],[4,0],[4,1],[1,1],[1,4],[0,4]];
     expect(pointInPolygon(.5,3,polygon)).toBe(true);expect(pointInPolygon(3,3,polygon)).toBe(false);
   });
+  it('fills large woodlands throughout a cell while preserving roads and building clearings',()=>{
+    const polygon=[[-2000,-2000],[2000,-2000],[2000,0],[0,0],[0,2000],[-2000,2000],[-2000,-2000]];
+    const data:SurfaceData={id:'dense-forest',name:'test',size:2,halfSize:2000,baseElevation:0,buildings:[{id:1,name:null,type:'house',height:8,heightSource:'estimate',points:[[-510,-510],[-390,-510],[-390,-390],[-510,-390],[-510,-510]]}],trees:[],forests:[{id:2,points:polygon}],roads:[{id:3,kind:'primary',points:[[-1800,-1000],[1800,-1000]]}],osmTimestamp:'',accuracy:''};
+    const trees=woodlandTrees(data);expect(trees.length).toBeGreaterThan(50000);expect(trees.length).toBeLessThan(82000);
+    for(const tree of trees){expect(pointInPolygon(tree.x,tree.z,polygon)).toBe(true);expect(pointInPolygon(tree.x,tree.z,data.buildings[0].points)).toBe(false);}
+    expect(trees.filter(t=>t.x>1000&&t.z< -1000).length).toBeGreaterThan(4000);
+    expect(trees.some(t=>t.x> -1700&&t.x<1700&&Math.abs(t.z+1000)<3)).toBe(false);
+    expect(woodlandTrees(data)).toEqual(trees);
+  });
   it('drapes surface features on the actual terrain triangles',()=>{
     const model=new SurfaceModel({id:'test',name:'test',size:2,halfSize:1,baseElevation:0,buildings:[],trees:[],forests:[],roads:[],osmTimestamp:'',accuracy:''},new Uint16Array([0,0,0,100]));
     expect(model.elevation(0,0)).toBe(0);expect(model.elevation(.5,.5)).toBe(50);expect(model.elevation(10,10)).toBe(100);disposeObject(model.root);
+  });
+  it('preserves multipolygon forest clearings and building courtyards',()=>{
+    const outer=[[-100,-100],[100,-100],[100,100],[-100,100],[-100,-100]],hole=[[-40,-40],[-40,40],[40,40],[40,-40],[-40,-40]];
+    const data:SurfaceData={id:'courtyard',name:'test',size:2,halfSize:100,baseElevation:0,buildings:[],trees:[],forests:[{id:2,points:outer,holes:[hole]}],roads:[],osmTimestamp:'',accuracy:''};
+    const trees=woodlandTrees(data);expect(trees.length).toBeGreaterThan(100);expect(trees.every(t=>!pointInPolygon(t.x,t.z,hole))).toBe(true);
+    data.forests=[];data.buildings=[{id:1,osmType:'relation',name:'Courtyard',type:'yes',height:8,heightSource:'estimate',points:outer,holes:[hole]}];
+    const model=new SurfaceModel(data,new Uint16Array(4),{terrain:false}),mesh=model.groups.get('buildings')!.children[0];mesh.updateMatrixWorld();
+    expect(new THREE.Raycaster(new THREE.Vector3(0,20,0),new THREE.Vector3(0,-1,0)).intersectObject(mesh)).toHaveLength(0);
+    expect(new THREE.Raycaster(new THREE.Vector3(60,20,0),new THREE.Vector3(0,-1,0)).intersectObject(mesh).length).toBeGreaterThan(0);
+    expect(model.selectBuilding(0).source).toContain('/relation/1');model.dispose();
   });
   it('validates detail selections and round-trips surface object links',()=>{
     const state=readState('#detail=surface&component=building-42',['brenner']);

@@ -19,7 +19,7 @@ function chain(name){
 const tubes=[chain('Haupttunnel West'),chain('Haupttunnel Ost')];
 route.main=tubes[0].points;route.tubes=tubes.map(({coordinates,...tube})=>tube);
 route.quality='Main-tube horizontal alignments mapped by OpenStreetMap contributors. Heights and secondary connections are illustrative.';
-route.method='Connected OSM main-tube ways, transformed to local UTM32N. Branches remain illustrative. No engineering vertical alignment is available.';
+route.method='Connected OSM main-tube ways, transformed to local UTM32N. The runtime uses an illustrative rising/falling vertical profile; branches remain illustrative. No engineering vertical alignment is available.';
 route.license='ODbL-1.0';route.osmTimestamp=raw.osm3s.timestamp_osm_base;
 route.licenseUrl='https://opendatacommons.org/licenses/odbl/1-0/';route.attribution='© OpenStreetMap contributors';
 const lengths=[0];for(let i=1;i<route.main.length;i++)lengths.push(lengths.at(-1)+Math.hypot(route.main[i].x-route.main[i-1].x,route.main[i].z-route.main[i-1].z));

@@ -2,7 +2,7 @@
 
 Fly through the Brenner corridor in a static TypeScript/HTML app built with Three.js and Vite. The camera moves freely in the direction you face, from the Alpine landscape into the tunnel interior. Terrain, houses, trees and technical systems share one continuous world.
 
-**The ready-to-serve site is in `docs/`.** Include that entire folder in the repository. No build on GitHub, API keys, map subscription, backend or external runtime assets are required. No public deployment has been created.
+**The ready-to-serve site is in `docs/`.** Include that entire folder in the repository. No build on GitHub, API keys, map subscription, backend or external runtime assets are required. The repository can be served directly by GitHub Pages from this folder.
 
 See the [implementation plan](OPEN_WORLD_PLAN.md), [release verification](RELEASE.md), and [dataset notices](public/data/NOTICE.md).
 
@@ -31,15 +31,16 @@ The development address is normally **http://127.0.0.1:5173/**. `npm run build` 
 | A / D or left / right arrows | Strafe sideways |
 | Q / E | Descend / ascend |
 | Shift | Boost speed |
+| C | Slow movement for close inspection |
 | J L I K | Turn using the keyboard |
-| Wheel / zoom buttons | Move closer to or farther from the point ahead |
+| Wheel / zoom buttons | Smooth forward/backward movement with bounded steps |
 | Middle drag | Translate sideways and vertically |
 | Double click | Approach the surface or feature under the pointer |
 | Space / Follow route | Start or pause continuous route following |
 | Home / End | Visit the Innsbruck / Fortezza endpoint |
 | Escape | Release the mouse and stop movement; close an open panel or dialog |
 
-Click the landscape to focus keyboard controls. Look up and press W to climb; look down to dive. Releasing movement keys brakes smoothly. Speed adapts near the ground and tunnel, with further adjustment in **Settings**. Focus loss, hidden tabs and information dialogs stop movement. There are no collisions, so you can pass through the ground. On a phone, drag to steer and hold the directional buttons to move.
+Click the landscape to focus keyboard controls. Look up and press W to climb; look down to dive. Releasing movement keys brakes smoothly. Flight stays fast near the ground, slows inside tubes, and supports precise movement while holding C. **Settings** adjusts speed further. Focus loss, hidden tabs and information dialogs stop movement. There are no collisions, so you can pass through the ground. On a phone, drag to steer and hold the directional buttons to move.
 
 **Map & inspect** opens place shortcuts, 15 illustrative engineering systems, and a search of nearby buildings and trees by name or OSM ID. A selected feature is highlighted; its name opens the explanation and provenance. **Tunnel** approaches the nearest alignment, while **Fly inside a main tube** enters its complete interior with the same camera. Roofs cut away outside and close around you inside.
 
@@ -48,8 +49,8 @@ The terrain becomes translucent along the corridor and along the viewing directi
 ## World and rendering
 
 - 162 terrain/imagery cells cover 36 × 72 km. Native-source terrain streams around the camera, with a regional mesh behind it. The outer 150 m of each local cell blends to that common mesh; shared boundary samples remain present at every terrain detail level.
-- The corridor database contains 75,692 building footprints and 17,299 individually mapped tree records, plus roads, railway, waterways and woodland. Forest polygons also generate illustrative trees. Mapped scenery extends through the corridor, with incomplete coverage on the outer mountain tiles.
-- At most 16 terrain cells, four scenery cells and three detailed underground sections are retained. Stale requests are aborted and disposed assets release their geometry, materials and image textures.
+- The corridor database contains 75,780 building footprints and 17,299 individually mapped tree records, plus roads, railway, waterways and woodland. Forest polygons also generate illustrative trees. Mapped scenery extends through the corridor, with incomplete coverage on the outer mountain tiles.
+- At most 16 terrain cells, 16 scenery cells and three detailed underground sections are retained. Stale requests are aborted and disposed assets release their geometry, materials and image textures.
 - Terrain triangle density changes with distance. Nearby facade instances refresh as you fly; repeated vegetation and fittings use instancing. Small underground fittings resolve near the camera. Rendering works on demand and pauses in hidden tabs.
 - Satellite textures, atmospheric sky, fog, nearby shadows and tunnel lighting provide context. This is a public-data reconstruction with procedural buildings and equipment, not photogrammetric game assets.
 
@@ -60,10 +61,10 @@ The terrain becomes translucent along the corridor and along the viewing directi
 | Terrain | Copernicus GLO-30, AWS 2021 release, N46/E011 and N47/E011 | Approximately 30 m source data; 31.25 m cell grid, whole-metre EGM2008 heights. Regional fallback about 182 m. Surface model, not bare-earth survey. |
 | Landscape imagery | EOxCloudless 2016, CC BY 4.0 | Modified Sentinel imagery from 2016/2017. Historical landscape, not current construction or individual facades. |
 | Main tubes | Connected OpenStreetMap ways | Mapped horizontal routes, not certified engineering alignment. |
-| Buildings and vegetation | OSM extracts acquired 26 December 2026 | Incomplete footprints and tags. Building ways are included; multipolygon relations are not assembled. Heights, roofs, facades and tree shapes may be inferred. |
+| Buildings and vegetation | OSM extracts acquired 26 December 2026 | Incomplete footprints and tags. Closed building ways and assembled multipolygon relations are included. Heights, roofs, facades and tree shapes may be inferred. |
 | Tunnel systems | Original geometry with BBT references | Representative rails, lining, slabs, walkways, cables, power, drainage, fire-water, lights, doors, passages, service tube, shafts, niches and access openings. |
 
-**Tunnel heights and equipment are illustrative.** All tube points use a constant 790 m illustration level. Cross-passages repeat on a representative 333 m pattern; shafts occur every third section. The app supplies no engineering depth, cover or gradient measurements. The published 55 km project length differs from the mapped polyline endpoints.
+**Tunnel heights and equipment are illustrative.** The illustrative rail profile rises from approximately 600 m near Innsbruck to the published 790 m summit, then descends toward an estimated 745 m near Fortezza. End levels, interpolation and the 2.3 m rail-to-axis offset are modeling assumptions. Cross-passages repeat on a representative 333 m pattern; shafts occur every third section. The app supplies no engineering depth, cover or gradient measurements. The published 55 km project length differs from the mapped polyline endpoints.
 
 A complete inventory of actual pipes, openings and installed equipment requires authorized BIM files, verified vertical alignment and equipment schedules. Accurate individual house facades require licensed photogrammetry or local building models. Procedural geometry cannot replace those sources.
 

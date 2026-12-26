@@ -22,7 +22,7 @@ This changes the interaction and rendering architecture, rather than adding anot
 | Landscape imagery | [EOxCloudless 2016](https://cloudless.eox.at/license-non-commercial), modified Sentinel data 2016/2017, CC BY 4.0 | Historical satellite imagery; cannot resolve individual facades or current construction |
 | Buildings, roads, woodland, individual trees | [OpenStreetMap](https://www.openstreetmap.org/copyright), prepared corridor extracts, ODbL | Footprints and tags are incomplete; heights and roof/facade details may be inferred |
 | Main tube horizontal routes | Existing connected OSM ways | Community mapping, not an engineering survey |
-| Underground equipment | Existing original geometry, expanded materials and continuous interiors, with [BBT project references](https://www.bbt-se.com/en/brenner-base-tunnel/project-overview/) | All equipment positions and the constant vertical alignment remain explicitly illustrative |
+| Underground equipment | Existing original geometry, expanded materials and continuous interiors, with [BBT project references](https://www.bbt-se.com/en/brenner-base-tunnel/project-overview/) | All equipment positions and the estimated vertical profile remain explicitly illustrative |
 
 EOX's current license page distinguishes the CC BY 4.0 2016 layer from the non-commercial 2018–2025 layers. Use only the former for this release. Include its required linked attribution near the rendered imagery and in the data notice.
 
@@ -36,10 +36,10 @@ All five implementation stages have been carried through for the public-data ver
 
 1. **Flight:** camera-relative pitch/heading movement, acceleration/braking, pointer lock, boost, keyboard look, touch controls and route following are implemented. Browser checks cover turning in place, climbing/diving, stopping and mouse release.
 2. **Presentation:** the world fills the viewport, with sky/fog, flight instruments, a route minimap and temporary map/inspector. Desktop and 390 px phone layouts have been exercised in the browser.
-3. **Geography:** 162 native-source terrain/imagery cells cover 36 × 72 km. The prepared corridor contains 75,692 building footprints and 17,299 mapped tree records. At most 16 terrain and four scenery cells stay loaded; retry, stale-request and boundary continuity checks pass.
+3. **Geography:** 162 native-source terrain/imagery cells cover 36 × 72 km. The prepared corridor contains 75,780 building footprints and 17,299 mapped tree records. At most 16 terrain and 16 scenery cells stay loaded; retry, stale-request and boundary continuity checks pass.
 4. **Appearance:** satellite terrain, procedural houses with adaptive facades, canopy supports/foundations, layered trees, shadows, complete interiors and 15 technical systems are implemented. Ground reveal also follows oblique sight lines to the tubes. Underground sections preserve smooth surface normals along the mapped curves.
-5. **Delivery:** 24 unit and 13 Chromium browser tests pass, with zero automated axe violations in the tested states. Firefox/WebKit smoke checks pass. Screenshots of landscape, scenery, cutaway, tube interior and phone controls were inspected. The ready-to-serve `docs/` folder is about 103 MB; no site was published.
+5. **Delivery:** the ready-to-serve `docs/` folder is about 118 MB. Regression tests cover the sloping tunnel profile and chunk joins, bounded wheel input, frame-rate-independent travel, multipolygon assembly, forest clearings and courtyard roofs. Current browser results are recorded in [RELEASE.md](RELEASE.md).
 
-Representative rendering costs are recorded in [RELEASE.md](RELEASE.md). The initial landscape uses about 30 draw calls / 932,000 triangles; inside a tube, about 48 / 726,000. These are complexity measurements, not hardware frame-rate promises.
+The follow-up fixes replace constant tunnel height with a clearly labeled estimated profile, expand scenery to all 16 streamed cells, include OSM forest/building relations, and replace the old 2,200-tree cap with spatially batched canopy LOD. Flight remains fast near the ground; C enables precise slow movement. Wheel motion translates the camera smoothly with bounded steps.
 
 The remaining fidelity work is data dependent: authorized tunnel BIM and surveyed vertical alignment, licensed detailed house models/photogrammetry, higher-resolution ground data and asset optimization on real devices. Dense cell construction can still hitch. This version is a working free-flight public-data reconstruction; passing tests do not establish AAA photorealism or as-built accuracy.

@@ -1,6 +1,7 @@
 import {readFile,writeFile,mkdir,access} from 'node:fs/promises';
 import proj4 from 'proj4';
 import {fromUrl} from 'geotiff';
+import {relationPolygons} from './osm-polygons.mjs';
 
 const out='public/data/world',cache='data/raw/world';
 await mkdir(out,{recursive:true});await mkdir(cache,{recursive:true});
@@ -68,17 +69,25 @@ for(let strip=0;strip<7;strip++){
   const data=JSON.parse(await readFile(path,'utf8'));if(data.remark||!data.elements)throw new Error(data.remark||'OSM response is incomplete');
   data.elements.forEach(e=>elements.set(e.type+e.id,e));timestamps.push(data.osm3s.timestamp_osm_base);console.log(`OSM strip ${strip+1}/7: ${data.elements.length} features`);
 }
+// Fetch once (cached on subsequent preparations); include woodlands and courtyard buildings stored as relations.
+await import('./fetch-world-relations.mjs');
+const relations=JSON.parse(await readFile(`${cache}/osm-relations.json`,'utf8'));
+timestamps.push(relations.osm3s.timestamp_osm_base);
+const assembled=relations.elements.flatMap(relation=>relationPolygons(relation).map(p=>({...p,relation}))),memberWays=new Set(assembled.flatMap(p=>p.wayIds));
+for(const polygon of assembled)elements.set(`relation-${polygon.relation.id}-${elements.size}`,{...polygon.relation,geometry:polygon.points,holes:polygon.holes});
 const records=[];
 for(const item of elements.values()){
   const tags=item.tags||{};
+  if(item.type==='way'&&memberWays.has(item.id)&&(tags.building||tags.landuse==='forest'||tags.natural==='wood'))continue;
   if(item.type==='node'&&tags.natural==='tree'){records.push({kind:'tree',id:item.id,point:toWorld(item),height:parseFloat(tags.height)||null});continue;}
   if(!item.geometry)continue;const points=item.geometry.filter(p=>p.lon!==undefined).map(toWorld);if(points.length<2)continue;
+  const holes=item.holes?.map(ring=>ring.map(toWorld)),osmType=item.type==='relation'?'relation':'way';
   const box={minX:Math.min(...points.map(p=>p[0])),maxX:Math.max(...points.map(p=>p[0])),minZ:Math.min(...points.map(p=>p[1])),maxZ:Math.max(...points.map(p=>p[1]))};
   if(tags.building&&points.length>=4&&Math.hypot(points[0][0]-points.at(-1)[0],points[0][1]-points.at(-1)[1])<1){
     const explicit=parseFloat(tags.height),levels=parseFloat(tags['building:levels']);
     const height=Number.isFinite(explicit)?(tags.height.includes('ft')?explicit*.3048:explicit):Number.isFinite(levels)?levels*3:['garage','garages','shed'].includes(tags.building)?3:tags.building==='roof'?4:8;
-    records.push({kind:'building',id:item.id,name:tags.name||null,type:tags.building,height:Math.max(2,Math.min(100,height)),heightSource:Number.isFinite(explicit)?'OSM height tag':Number.isFinite(levels)?'estimated from mapped storeys':'illustrative default',roofShape:tags['roof:shape']||null,points,box});
-  }else if(tags.landuse==='forest'||tags.natural==='wood')records.push({kind:'forest',id:item.id,points,box});
+    records.push({kind:'building',id:item.id,...(osmType==='relation'?{osmType,holes}:{}),name:tags.name||null,type:tags.building,height:Math.max(2,Math.min(100,height)),heightSource:Number.isFinite(explicit)?'OSM height tag':Number.isFinite(levels)?'estimated from mapped storeys':'illustrative default',roofShape:tags['roof:shape']||null,points,box});
+  }else if(tags.landuse==='forest'||tags.natural==='wood')records.push({kind:'forest',id:item.id,points,holes,osmType,box});
   else if((tags.highway||tags.railway||tags.waterway)&&tags.tunnel!=='yes')records.push({kind:'road',id:item.id,type:tags.waterway?'water':tags.railway?'rail':tags.highway,points,box});
 }
 const counts={buildings:0,mappedTrees:0,forestPolygons:0,roads:0};
@@ -90,8 +99,8 @@ for(const tile of tiles){
     if(item.box.maxX<b.minX||item.box.minX>b.maxX||item.box.maxZ<b.minZ||item.box.minZ>b.maxZ)continue;
     if(item.kind==='building'){
       const center=[(item.box.minX+item.box.maxX)/2,(item.box.minZ+item.box.maxZ)/2];if(!inside(center))continue;
-      const{box,kind,...record}=item;buildings.push({...record,points:item.points.map(local)});
-    }else if(item.kind==='forest')forests.push({id:item.id,points:item.points.map(local)});
+      const{box,kind,...record}=item;buildings.push({...record,points:item.points.map(local),...(item.holes?{holes:item.holes.map(ring=>ring.map(local))}:{})});
+    }else if(item.kind==='forest')forests.push({id:item.id,points:item.points.map(local),...(item.holes?{osmType:item.osmType,holes:item.holes.map(ring=>ring.map(local))}:{})});
     else {
       // Clip individual segments, preserving roads that cross a tile without a node inside it.
       for(let i=1;i<item.points.length;i++){

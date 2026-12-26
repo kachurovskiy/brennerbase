@@ -11,6 +11,7 @@ import {WorldTiles,drapeUV,landscapeTexture} from './world/tiles';
 import {Atmosphere} from './world/atmosphere';
 import {TunnelReveal} from './world/reveal';
 import {Underground,CHUNK_KM} from './world/underground';
+import {coarseTube} from './world/alignment';
 import {componentById} from './detail/catalog';
 import {cylinderBetween,disposeObject} from './detail/geometry';
 import type {PickInfo} from './detail/types';
@@ -97,8 +98,8 @@ export class AtlasScene {
   private clipCoarse(material:THREE.Material){
     material.onBeforeCompile=shader=>{
       shader.uniforms.detailBounds=this.underground.clip;
-      shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying float atlasZ;').replace('#include <begin_vertex>','#include <begin_vertex>\natlasZ=(modelMatrix*vec4(transformed,1.0)).z;');
-      shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying float atlasZ; uniform vec2 detailBounds;').replace('#include <clipping_planes_fragment>','#include <clipping_planes_fragment>\nif(atlasZ>detailBounds.x && atlasZ<detailBounds.y)discard;');
+      shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nattribute float chainage; varying float atlasChainage;').replace('#include <begin_vertex>','#include <begin_vertex>\natlasChainage=chainage;');
+      shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying float atlasChainage; uniform vec2 detailBounds;').replace('#include <clipping_planes_fragment>','#include <clipping_planes_fragment>\nif(atlasChainage>detailBounds.x && atlasChainage<detailBounds.y)discard;');
     };
     material.customProgramCacheKey=()=> 'atlas-tube-lod';
   }
@@ -111,17 +112,17 @@ export class AtlasScene {
     const alignment=this.underground.alignment,length=alignment.west.length;
     class Curve extends THREE.Curve<THREE.Vector3>{constructor(private x:number,private y:number){super();}getPoint(t:number,target=new THREE.Vector3()){return target.copy(alignment.point(t*length,this.x,this.y));}}
     for(const[x,y,radius,color,id]of [[-35,0,.0044,0x83cdd2,'lining'],[35,0,.0044,0x83cdd2,'lining'],[0,-12,.0033,0xa99ccd,'service']] as const){
-      const curve=new Curve(x,y),geometry=new THREE.TubeGeometry(curve,Math.ceil(length/.03),radius,8,false);
+      const curve=new Curve(x,y),geometry=coarseTube(alignment,x,y,radius);
       const material=new THREE.MeshStandardMaterial({color,roughness:.8});this.clipCoarse(material);
       const mesh=new THREE.Mesh(geometry,material);mesh.userData.component=id;mesh.userData.coarse=true;this.scene.add(mesh);
       this.line(Array.from({length:600},(_,i)=>curve.getPoint(i/599)),color,this.traces);
     }
     const passages:THREE.BufferGeometry[]=[],mat=new THREE.MeshStandardMaterial({color:0xb8a68d,roughness:.85});this.clipCoarse(mat);
     for(let d=CHUNK_KM/2;d<length;d+=CHUNK_KM){
-      const mesh=cylinderBetween(alignment.point(d,-31,-.8),alignment.point(d,31,-.8),.0019,mat);mesh.updateMatrix();passages.push(mesh.geometry.applyMatrix4(mesh.matrix));
+      const mesh=cylinderBetween(alignment.point(d,-31,-.8),alignment.point(d,31,-.8),.0019,mat);mesh.updateMatrix();mesh.geometry.setAttribute('chainage',new THREE.Float32BufferAttribute(new Float32Array(mesh.geometry.getAttribute('position').count).fill(d),1));passages.push(mesh.geometry.applyMatrix4(mesh.matrix));
     }
     const passageGeometry=mergeGeometries(passages)!;passages.forEach(g=>g.dispose());const passageMesh=new THREE.Mesh(passageGeometry,mat);passageMesh.userData.component='crosspassage';passageMesh.userData.coarse=true;this.scene.add(passageMesh);
-    for(const branch of this.route.branches)this.line(branch.points.map((p,i)=>new THREE.Vector3(p.x,THREE.MathUtils.lerp(this.coarseGround(branch.points[0]),this.route.displayHeightM/1000,i/(branch.points.length-1)),p.z)),0xe1b57f,this.access);
+    for(const branch of this.route.branches){const end=branch.points.at(-1)!,level=alignment.axisElevation(alignment.west.nearest(end)*length);this.line(branch.points.map((p,i)=>new THREE.Vector3(p.x,THREE.MathUtils.lerp(this.coarseGround(branch.points[0]),level,i/(branch.points.length-1)),p.z)),0xe1b57f,this.access);}
     this.scene.add(this.traces,this.access);
   }
   private buildLabels(){
@@ -151,7 +152,7 @@ export class AtlasScene {
       this.atmosphere.update(camera,ground,inside,below);(this.scene.background as THREE.Color).set(inside?'#101519':below?'#26333b':'#a9bdc6');
       (this.scene.fog as THREE.FogExp2).color.set(inside?'#151d22':below?'#26333b':'#a9bdc6');(this.scene.fog as THREE.FogExp2).density=inside?18:below?.18:.055;
       if(camera.position.distanceTo(this.shadowPosition)>.04||this.shadowTiles!==this.surroundings.contextCount){this.renderer.shadowMap.needsUpdate=true;this.shadowPosition.copy(camera.position);this.shadowTiles=this.surroundings.contextCount;}
-      this.navigation.updateClipping(Math.abs(camera.position.y-this.surroundings.elevation(camera.position)),distance);
+      this.navigation.updateClipping(Math.abs(camera.position.y-this.surroundings.elevation(camera.position)),this.underground.alignment.boreDistance(camera.position));
       const closest=this.underground.alignment.west.nearest(target),center=this.underground.alignment.point(closest*this.underground.alignment.west.length);
       this.terrainUniforms.revealCenter.value.copy(center);
       this.terrainUniforms.revealRadius.value=THREE.MathUtils.clamp(range*.38,.12,.9);
@@ -164,7 +165,7 @@ export class AtlasScene {
       if(this.underground.hasSelection){const background=this.scene.background;this.scene.background=null;this.renderer.autoClear=false;this.renderer.clearDepth();camera.layers.set(1);this.renderer.render(this.scene,camera);camera.layers.set(0);this.renderer.autoClear=true;this.scene.background=background;}
       this.placeLabels();
       const detail=inside?'Inside the tunnel':this.underground.detailed?(distance<.23?'Tunnel systems':'Tunnel structure'):'Open landscape';
-      Object.assign(this.host.dataset,{navigation:'free-flight',camera:this.navigation.snapshot().pose.join(','),progress:this.navigation.progress.toFixed(6),playing:String(this.navigation.playing),lod:detail,tiles:String(this.surroundings.count),areas:this.surroundings.ids.join(','),sections:String(this.underground.count),drawCalls:String(this.renderer.info.render.calls),triangles:String(this.renderer.info.render.triangles),terrainOpacity:this.terrainUniforms.terrainOpacity.value.toFixed(3),inside:String(inside)});
+      Object.assign(this.host.dataset,{navigation:'free-flight',camera:this.navigation.snapshot().pose.join(','),progress:this.navigation.progress.toFixed(6),playing:String(this.navigation.playing),lod:detail,tiles:String(this.surroundings.count),areas:this.surroundings.ids.join(','),buildings:String(this.surroundings.buildingCount),trees:String(this.surroundings.treeCount),streaming:String(!this.surroundings.settled),sections:String(this.underground.count),drawCalls:String(this.renderer.info.render.calls),triangles:String(this.renderer.info.render.triangles),terrainOpacity:this.terrainUniforms.terrainOpacity.value.toFixed(3),inside:String(inside)});
       if(time-this.lastEmit>100||!moving){this.lastEmit=time;this.callbacks.navigation({...this.navigation.snapshot(),detail,opacity:this.terrainUniforms.terrainOpacity.value*this.state.terrainOpacity,tiles:this.surroundings.count,sections:this.underground.count,settled:!moving});}
       if(moving)this.requestRender();
     });
@@ -184,7 +185,7 @@ export class AtlasScene {
     const pickables:THREE.Object3D[]=[];this.scene.traverseVisible(o=>{if(o instanceof THREE.Mesh)pickables.push(o);});
     const hits=this.raycaster.intersectObjects(pickables,false);let groundHit:THREE.Vector3|undefined;
     for(const hit of hits){
-      if(hit.object.userData.coarse&&hit.point.z>this.underground.clip.value.x&&hit.point.z<this.underground.clip.value.y)continue;
+      if(hit.object.userData.coarse){const d=this.underground.alignment.west.nearest(hit.point)*this.underground.alignment.west.length;if(d>this.underground.clip.value.x&&d<this.underground.clip.value.y)continue;}
       if(hit.object.userData.coarseTerrain&&this.surroundings.contains(hit.point))continue;
       if(hit.object.userData.backdrop)continue;
       if(hit.object.userData.terrain){groundHit??=hit.point;continue;}

@@ -1,34 +1,10 @@
 import * as THREE from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
-import {FlightPath} from '../flight/path';
+import {TunnelAlignment,CHUNK_KM,lateralOffset} from './alignment';
+export {TunnelAlignment,CHUNK_KM} from './alignment';
 import {TunnelModel} from '../detail/tunnel-model';
 import {disposeObject} from '../detail/geometry';
 import type {RouteData} from '../data/types';
-
-export const CHUNK_KM=.333;
-function lateralOffset(x:number,width:number){
-  if(x<=-30.6)return-width/2+x+35;
-  if(x>=30.6)return width/2+x-35;
-  if(Math.abs(x)<=3.3)return x;
-  return Math.sign(x)*(3.3+(Math.abs(x)-3.3)*(width/2-7.7)/27.3);
-}
-/** Horizontal mapping only. The constant vertical level is explicitly illustrative. */
-export class TunnelAlignment {
-  readonly west:FlightPath;readonly east:FlightPath;
-  constructor(readonly route:RouteData){this.west=new FlightPath(route.tubes?.[0].points||route.main);this.east=new FlightPath(route.tubes?.[1].points||route.main);}
-  section(distance:number){
-    const w=this.west.at(distance/this.west.length),e=this.east.at(this.east.nearest(w));
-    let dx=e.x-w.x,dz=e.z-w.z,width=Math.hypot(dx,dz);
-    if(width<.008){const angle=this.west.heading(distance/this.west.length);dx=Math.cos(angle)*.07;dz=-Math.sin(angle)*.07;width=.07;}
-    return{center:new THREE.Vector3(w.x+dx/2,this.route.displayHeightM/1000,w.z+dz/2),right:new THREE.Vector3(dx/width,0,dz/width),width};
-  }
-  point(distance:number,x=0,y=0){
-    const s=this.section(distance),width=s.width*1000;
-    // Keep each 8.1 m bore circular; stretch only the connection between the bores.
-    const lateral=lateralOffset(x,width);
-    return s.center.addScaledVector(s.right,lateral/1000).add(new THREE.Vector3(0,y/1000,0));
-  }
-}
 
 interface Chunk {model:TunnelModel;start:number;end:number;center:number}
 /** Bounded sliding window: only three detailed sections exist, wherever the visitor flies. */
@@ -57,7 +33,7 @@ export class Underground {
     this.activeIndex=index;
     let min=Infinity,max=-Infinity;
     for(const chunk of this.chunks.values()){
-      const a=this.alignment.section(chunk.start).center.z,b=this.alignment.section(chunk.end).center.z;min=Math.min(min,a,b);max=Math.max(max,a,b);
+      min=Math.min(min,chunk.start);max=Math.max(max,chunk.end);
       // Small fittings are resolved only when they occupy useful screen space.
       for(const[id,group]of chunk.model.groups){
         const nearby=camera.distanceTo(this.alignment.section(chunk.center).center)<.3;
@@ -65,7 +41,8 @@ export class Underground {
         for(const child of group.children)if(child.userData.smallDetail)child.visible=nearby;
       }
     }
-    this.clip.value.set(min,max);return distance;
+    // One metre of overlap hides numerical seams; clipping follows chainage, not map Z.
+    this.clip.value.set(min+.001,max-.001);return distance;
   }
   private add(index:number){
     const start=index*CHUNK_KM,end=Math.min(this.alignment.west.length,start+CHUNK_KM),center=(start+end)/2;
@@ -75,7 +52,7 @@ export class Underground {
     const warp=(p:THREE.Vector3)=>{
       const z=+p.z.toFixed(5);let s=sections.get(z);if(!s){s=this.alignment.section(center+z/1000);sections.set(z,s);}
       const x=lateralOffset(p.x,s.width*1000);
-      return new THREE.Vector3((s.center.x-origin.x)*1000+s.right.x*x,p.y,(s.center.z-origin.z)*1000+s.right.z*x);
+      return new THREE.Vector3((s.center.x-origin.x)*1000+s.right.x*x,p.y+(s.center.y-origin.y)*1000,(s.center.z-origin.z)*1000+s.right.z*x);
     };
     const instance=new THREE.Matrix4();
     for(const[id,group]of model.groups){
@@ -99,17 +76,17 @@ export class Underground {
           if(object instanceof THREE.InstancedMesh)object.getMatrixAt(i,instance);else instance.identity();
           const geometry=object.geometry.clone().applyMatrix4(object.matrix.clone().multiply(instance));
           const nonIndexed=geometry.index?geometry.toNonIndexed():geometry;
-          const positions=nonIndexed.getAttribute('position'),normals=nonIndexed.getAttribute('normal'),out:number[]=[],normalOut:number[]=[];
+          const positions=nonIndexed.getAttribute('position'),normals=nonIndexed.getAttribute('normal'),out:number[]=[],normalOut:number[]=[],heightOut:number[]=[];
           const triangle=(a:THREE.Vector3,b:THREE.Vector3,c:THREE.Vector3,na:THREE.Vector3,nb:THREE.Vector3,nc:THREE.Vector3,depth=0)=>{
             const ab=Math.abs(a.z-b.z),bc=Math.abs(b.z-c.z),ca=Math.abs(c.z-a.z);
             if(Math.max(ab,bc,ca)>14&&depth<12){
               if(ab>=bc&&ab>=ca){const m=a.clone().add(b).multiplyScalar(.5),nm=na.clone().add(nb).normalize();triangle(a,m,c,na,nm,nc,depth+1);triangle(m,b,c,nm,nb,nc,depth+1);}
               else if(bc>=ca){const m=b.clone().add(c).multiplyScalar(.5),nm=nb.clone().add(nc).normalize();triangle(a,b,m,na,nb,nm,depth+1);triangle(a,m,c,na,nm,nc,depth+1);}
               else{const m=c.clone().add(a).multiplyScalar(.5),nm=nc.clone().add(na).normalize();triangle(a,b,m,na,nb,nm,depth+1);triangle(m,b,c,nm,nb,nc,depth+1);}
-            }else for(const[p,n]of [[a,na],[b,nb],[c,nc]]){out.push(...warp(p).toArray());const right=sections.get(+p.z.toFixed(5))!.right;normalOut.push(right.x*n.x-right.z*n.z,n.y,right.z*n.x+right.x*n.z);}
+            }else for(const[p,n]of [[a,na],[b,nb],[c,nc]]){out.push(...warp(p).toArray());heightOut.push(p.y);const right=sections.get(+p.z.toFixed(5))!.right;normalOut.push(right.x*n.x-right.z*n.z,n.y,right.z*n.x+right.x*n.z);}
           };
           for(let v=0;v<positions.count;v+=3)triangle(new THREE.Vector3().fromBufferAttribute(positions,v),new THREE.Vector3().fromBufferAttribute(positions,v+1),new THREE.Vector3().fromBufferAttribute(positions,v+2),new THREE.Vector3().fromBufferAttribute(normals,v),new THREE.Vector3().fromBufferAttribute(normals,v+1),new THREE.Vector3().fromBufferAttribute(normals,v+2));
-          const warped=new THREE.BufferGeometry();warped.setAttribute('position',new THREE.Float32BufferAttribute(out,3));warped.setAttribute('normal',new THREE.Float32BufferAttribute(normalOut,3));batches.get(material)!.push(warped);
+          const warped=new THREE.BufferGeometry();warped.setAttribute('position',new THREE.Float32BufferAttribute(out,3));warped.setAttribute('normal',new THREE.Float32BufferAttribute(normalOut,3));warped.setAttribute('sectionHeight',new THREE.Float32BufferAttribute(heightOut,1));batches.get(material)!.push(warped);
           if(nonIndexed!==geometry)nonIndexed.dispose();geometry.dispose();
         }
         object.geometry.dispose();group.remove(object);
@@ -118,8 +95,12 @@ export class Underground {
     }
     const configured=new Set<THREE.Material>();
     for(const[id,group]of model.groups)group.traverse(o=>{if(!(o instanceof THREE.Mesh))return;const m=o.material as THREE.MeshStandardMaterial;if(configured.has(m))return;configured.add(m);
-      const roof=['lining','service','crosspassage'].includes(id),roofY=this.route.displayHeightM/1000+(id==='service'?-.012:id==='crosspassage'?-.0008:0);
-      m.onBeforeCompile=shader=>{shader.uniforms.openRoof=this.cutaway;shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 tunnelWorld;').replace('#include <worldpos_vertex>','#include <worldpos_vertex>\nvec4 tp=vec4(transformed,1.);\n#ifdef USE_INSTANCING\ntp=instanceMatrix*tp;\n#endif\ntunnelWorld=(modelMatrix*tp).xyz;');shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 tunnelWorld;uniform float openRoof;').replace('#include <color_fragment>',`#include <color_fragment>\n${roof?`if(openRoof>.5&&tunnelWorld.y>${roofY+.0003})discard;`:''}\nfloat grain=fract(sin(dot(floor(tunnelWorld*18000.),vec3(12.9898,78.233,37.719)))*43758.5453);float patches=sin(tunnelWorld.x*1700.)*sin(tunnelWorld.y*1100.)*sin(tunnelWorld.z*2200.);diffuseColor.rgb*=.96+grain*.05+patches*.025;`);};m.customProgramCacheKey=()=>`tunnel-surface-${id}`;
+      const roof=['lining','service','crosspassage'].includes(id),roofY=id==='service'?-12:id==='crosspassage'?-.8:0;
+      m.onBeforeCompile=shader=>{
+        shader.uniforms.openRoof=this.cutaway;
+        shader.vertexShader=shader.vertexShader.replace('#include <common>',`#include <common>\nvarying vec3 tunnelWorld;${roof?'attribute float sectionHeight; varying float tunnelHeight;':''}`).replace('#include <worldpos_vertex>',`#include <worldpos_vertex>\nvec4 tp=vec4(transformed,1.);\n#ifdef USE_INSTANCING\ntp=instanceMatrix*tp;\n#endif\ntunnelWorld=(modelMatrix*tp).xyz;${roof?'tunnelHeight=sectionHeight;':''}`);
+        shader.fragmentShader=shader.fragmentShader.replace('#include <common>',`#include <common>\nvarying vec3 tunnelWorld;uniform float openRoof;${roof?'varying float tunnelHeight;':''}`).replace('#include <color_fragment>',`#include <color_fragment>\n${roof?`if(openRoof>.5&&tunnelHeight>${roofY+.3})discard;`:''}\nfloat grain=fract(sin(dot(floor(tunnelWorld*18000.),vec3(12.9898,78.233,37.719)))*43758.5453);float patches=sin(tunnelWorld.x*1700.)*sin(tunnelWorld.y*1100.)*sin(tunnelWorld.z*2200.);diffuseColor.rgb*=.96+grain*.05+patches*.025;`);
+      };m.customProgramCacheKey=()=>`tunnel-surface-${id}`;
     });
     model.root.scale.setScalar(.001);model.root.position.copy(origin);model.root.name=`tunnel-section-${index}`;
     this.root.add(model.root);this.chunks.set(index,{model,start,end,center});this.highlight(this.selected);

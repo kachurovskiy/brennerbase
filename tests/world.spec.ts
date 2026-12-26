@@ -48,9 +48,31 @@ test('scenery streams across all six places with bounded memory and searchable b
 
 test('the same camera enters a complete tube and flies through its interior',async({page})=>{
   await ready(page);await page.locator('canvas').evaluate(e=>e.setAttribute('data-original','yes'));await panel(page);await page.click('#enter-tunnel');await expect(page.locator('#stage')).toHaveAttribute('data-inside','true',{timeout:20000});
-  await expect(page.locator('#stage')).toHaveAttribute('data-sections','3');expect((await pose(page))[1]).toBeCloseTo(.789,4);const start=await pose(page);
+  await expect(page.locator('#stage')).toHaveAttribute('data-sections','3');expect((await pose(page))[1]).toBeGreaterThan(.6);expect((await pose(page))[1]).toBeLessThan(.793);const start=await pose(page);
   await page.locator('canvas').focus();await page.keyboard.down('w');await expect.poll(async()=>Math.hypot((await pose(page))[0]-start[0],(await pose(page))[2]-start[2]),{timeout:20000}).toBeGreaterThan(.00005);await page.keyboard.up('w');await page.keyboard.press('Escape');
   await expect(page.locator('#stage')).toHaveAttribute('data-inside','true');await expect(page.locator('canvas')).toHaveAttribute('data-original','yes');await page.click('#reset-view');await expect(page.locator('#stage')).toHaveAttribute('data-inside','false');await expect(page.locator('#stage')).toHaveAttribute('data-sections','0');
+});
+
+test('wheel input stays bounded and the Innsbruck interior follows the northern profile',async({page})=>{
+  test.setTimeout(90000);
+  await ready(page);await page.mouse.move(900,350);const start=await pose(page);
+  for(let i=0;i<8;i++)await page.mouse.wheel(0,-1200);
+  await page.waitForTimeout(1000);const moved=await pose(page);
+  expect(Math.hypot(...moved.slice(0,3).map((v,i)=>v-start[i]))).toBeLessThan(.8);
+  for(let i=0;i<3;i++)expect(moved[i+3]-moved[i]).toBeCloseTo(start[i+3]-start[i],4);
+  await page.keyboard.press('Escape');await page.click('#flight-start');await panel(page);await page.click('#enter-tunnel');
+  await expect(page.locator('#stage')).toHaveAttribute('data-inside','true');expect((await pose(page))[1]).toBeLessThan(.62);expect((await pose(page))[1]).toBeGreaterThan(.59);
+});
+
+test('towns and woodland remain populated away from Innsbruck',async({page})=>{
+  test.setTimeout(180000);await ready(page);
+  for(const id of ['st-jodok','brenner','mules','fortezza']){
+    const before=await pose(page);await place(page,id);await expect.poll(()=>pose(page)).not.toEqual(before);await expect(page.locator('#stage')).toHaveAttribute('data-streaming','false',{timeout:45000});
+    expect(Number(await page.locator('#stage').getAttribute('data-buildings')),id).toBeGreaterThan(500);
+    expect(Number(await page.locator('#stage').getAttribute('data-trees')),id).toBeGreaterThan(50000);
+    const cells=(await page.locator('#stage').getAttribute('data-areas'))!.split(',');expect(cells.length).toBeGreaterThan(4);expect(cells.length).toBeLessThanOrEqual(16);
+    const camera=await pose(page);expect(cells).toContain(`${Math.floor((camera[0]+18)/4)}-${Math.floor((camera[2]+34)/4)}`);
+  }
 });
 
 test('all 15 engineering systems can be approached, explained and cleared in the world',async({page})=>{

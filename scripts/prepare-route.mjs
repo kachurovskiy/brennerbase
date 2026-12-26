@@ -29,7 +29,7 @@ const landmarks = [
 const data = {
   quality:'Illustrative horizontal alignment and tunnel heights. This is not engineering geometry.',
   displayHeightM:790,
-  heightExplanation:'All main-tunnel points use a constant 790 m illustration level. This is not a vertical profile or a conversion of engineering heights to EGM2008. No tunnel-depth measurements are available.',
+  heightExplanation:"Illustrative sloping rail profile: approximately 600 m near the Sill Gorge, 790 m at the Alpine divide, and 745 m near Fortezza, with tube axes 2.3 m above rail level. Only the 790 m summit is taken from the BBT overview; portal elevations, interpolation and axis offset are modeling assumptions. No verified vertical alignment or engineering-datum conversion is supplied.",
   source:'https://www.bbt-se.com/en/brenner-base-tunnel/project-overview/',
   sourcePlan:'https://www.bbt-se.com/fileadmin/userdaten/BBT_SE/MEDIEN/Broschueren/Depilant_Pdf/Web_BBT_Folder_Trassenplan.pdf',
   method:'Original coarse educational sketch organized around project locations. Not traced from a map and not derived from OSM. Coordinates and branch junctions are approximate.',

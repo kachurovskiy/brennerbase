@@ -45,24 +45,28 @@ export class WorldTiles {
   update(camera:THREE.Vector3,target:THREE.Vector3,_range:number){
     if(!this.manifest)return;this.lastCamera.copy(camera);this.tick++;
     const distance=(c:WorldCell)=>Math.hypot(c.center.x-camera.x,c.center.z-camera.z);
-    const nearby=this.manifest.tiles.filter(c=>distance(c)<10).sort((a,b)=>distance(a)-distance(b)).slice(0,16);
+    const direction=target.clone().sub(camera);direction.y=0;direction.normalize();
+    // Always retain the cells beneath the bird; then favour scenery ahead of it.
+    const priority=(c:WorldCell)=>{const d=distance(c);return d<3?d:d-Math.max(0,(c.center.x-camera.x)*direction.x+(c.center.z-camera.z)*direction.z)*.35;};
+    const nearby=this.manifest.tiles.filter(c=>distance(c)<12).sort((a,b)=>priority(a)-priority(b)).slice(0,16);
     this.wanted=new Set(nearby.map(c=>c.id));
     for(const[id,tile]of this.tiles)if(!this.wanted.has(id)){this.remove(tile);this.tiles.delete(id);}
     for(const[id,pending]of this.pending)if(!this.wanted.has(id)){pending.abort();this.pending.delete(id);}
     for(const cell of nearby){if(this.pending.size>=4)break;if(!this.tiles.has(cell.id)&&!this.failed.has(cell.id)&&!this.pending.has(cell.id))void this.load(cell);}
-    const local=nearby.filter(c=>distance(c)<5).slice(0,4),contextWanted=new Set(local.map(c=>c.id));
+    const contextWanted=this.wanted;
+    let loadingContexts=[...this.tiles.values()].filter(t=>t.contextPending).length;
     for(const tile of this.tiles.values()){
-      const distanceToCell=distance(tile.cell),step=distanceToCell<3?1:distanceToCell<6?2:4;
+      const distanceToCell=Math.hypot(Math.max(0,Math.abs(camera.x-tile.cell.center.x)-2),Math.max(0,Math.abs(camera.z-tile.cell.center.z)-2)),step=distanceToCell<2?1:distanceToCell<5?2:4;
       if(tile.mesh.userData.step!==step){if(!this.lodIndices.has(step))this.lodIndices.set(step,terrainIndices(this.manifest.size,step));tile.mesh.geometry.setIndex(this.lodIndices.get(step)!);tile.mesh.userData.step=step;}
-      if(tile.mesh.visible&&contextWanted.has(tile.cell.id)&&!tile.model&&!tile.contextPending&&!this.failed.has('context-'+tile.cell.id))void this.loadContext(tile);
-      if(!contextWanted.has(tile.cell.id)&&tile.model){this.root.remove(tile.model.root);disposeObject(tile.model.root);tile.model=undefined;this.onFeatures();}
+      if(loadingContexts<2&&tile.mesh.visible&&contextWanted.has(tile.cell.id)&&!tile.model&&!tile.contextPending&&!this.failed.has('context-'+tile.cell.id)){loadingContexts++;void this.loadContext(tile);}
+      if(!contextWanted.has(tile.cell.id)&&tile.model){this.root.remove(tile.model.root);tile.model.dispose();tile.model=undefined;this.onFeatures();}
       if(!contextWanted.has(tile.cell.id))tile.contextPending?.abort();
       if(tile.model?.root.visible)tile.model.updateDetail((camera.x-tile.cell.center.x)*1000,(camera.z-tile.cell.center.z)*1000);
     }
     let i=0;for(const tile of this.tiles.values())if(tile.mesh.visible)this.holes.value[i++].set(tile.cell.center.x,tile.cell.center.z,this.manifest.tileSizeM/2000);
     while(i<16)this.holes.value[i++].set(1e6,1e6,0);
     const contexts=[...this.tiles.values()].filter(t=>t.model).length;
-    this.status(this.pending.size?`Streaming landscape · ${this.tiles.size} cells ready`:this.failed.size?'Some scenery unavailable · retry from the map':`${this.tiles.size} terrain cells · ${contexts} scenery cells · satellite landscape`);
+    this.status(this.pending.size||loadingContexts?`Streaming landscape · ${this.tiles.size} terrain / ${contexts} scenery cells ready`:this.failed.size?'Some scenery unavailable · retry from the map':`${this.tiles.size} terrain cells · ${contexts} scenery cells · satellite landscape`);
   }
   private async load(cell:WorldCell){
     const abort=new AbortController();this.pending.set(cell.id,abort);
@@ -99,13 +103,21 @@ export class WorldTiles {
       await new Promise(resolve=>setTimeout(resolve,16));if(this.disposed||abort.signal.aborted||this.tiles.get(tile.cell.id)!==tile)return;
       const detailAt={x:(this.lastCamera.x-tile.cell.center.x)*1000,z:(this.lastCamera.z-tile.cell.center.z)*1000};
       const model=new SurfaceModel(data,new Uint16Array(),{terrain:false,elevation:(x,z)=>this.sample(tile,x,z)-data.baseElevation,detailAt});
-      model.root.scale.setScalar(.001);model.root.position.set(tile.cell.center.x,data.baseElevation/1000,tile.cell.center.z);model.root.traverse(o=>{o.userData.area=tile.cell.id;if(o instanceof THREE.Mesh){o.castShadow=true;o.receiveShadow=true;}});
+      model.root.scale.setScalar(.001);model.root.position.set(tile.cell.center.x,data.baseElevation/1000,tile.cell.center.z);model.root.traverse(o=>{o.userData.area=tile.cell.id;if(o instanceof THREE.Mesh){o.castShadow=!o.userData.distantTrees;o.receiveShadow=true;}});
       tile.model=model;this.root.add(model.root);this.onFeatures();
     }catch{if(!abort.signal.aborted)this.failed.add('context-'+tile.cell.id);}
     finally{tile.contextPending=undefined;if(!this.disposed)this.wake();}
   }
   elevation(p:Point){const tile=[...this.tiles.values()].find(t=>Math.abs(p.x-t.cell.center.x)<2&&Math.abs(p.z-t.cell.center.z)<2);return tile?this.sample(tile,(p.x-tile.cell.center.x)*1000,(p.z-tile.cell.center.z)*1000)/1000:this.ground(p);}
-  features(query=''):Feature[]{const text=query.trim().toLowerCase(),results:Feature[]=[];for(const[area,{model}]of this.tiles){if(!model)continue;model.data.buildings.forEach((b,i)=>{const name=b.name||`Building ${b.id}`;if(!text||`${name} ${b.id} ${b.type}`.toLowerCase().includes(text))results.push({area,id:`building-${i}`,name});});for(let i=0;i<model.treeCount;i++){const name=`Tree ${i+1} · ${model.data.name}`;if(!text||name.toLowerCase().includes(text))results.push({area,id:`tree-${i}`,name});}}return results;}
+  features(query=''):Feature[]{
+    const text=query.trim().toLowerCase(),results:Feature[]=[];
+    for(const[area,{model}]of this.tiles){
+      if(!model)continue;
+      for(let i=0;i<model.data.buildings.length;i++){const b=model.data.buildings[i],name=b.name||`Building ${b.id}`;if(!text||`${name} ${b.id} ${b.type}`.toLowerCase().includes(text))results.push({area,id:`building-${i}`,name});if(results.length===100)return results;}
+      // Tree labels contain only their ordinal and place; skip that large list for unrelated building searches.
+      if(!text||'tree'.includes(text)||text.includes('tree')||/\d/.test(text)||model.data.name.toLowerCase().includes(text))for(let i=0;i<model.treeCount;i++){const name=`Tree ${i+1} · ${model.data.name}`;if(!text||name.toLowerCase().includes(text))results.push({area,id:`tree-${i}`,name});if(results.length===100)return results;}
+    }return results;
+  }
   select(area:string,id:string):FeatureSelection|undefined{
     const tile=this.tiles.get(area),model=tile?.model;if(!model||!tile)return;const index=Number(id.split('-')[1]),tree=id.startsWith('tree-');if(!Number.isInteger(index)||index<0||index>=(tree?model.treeCount:model.data.buildings.length))return;
     this.clearSelection();const info=tree?model.selectTree(index):model.selectBuilding(index),point=tree?model.treeCenter(index):model.buildingCenter(index);model.root.updateWorldMatrix(true,true);model.root.localToWorld(point);this.wake();return{info,point,area};
@@ -116,9 +128,12 @@ export class WorldTiles {
   centerFor(id:string){return this.manifest?.places.find(p=>p.id===id)?.center;}
   get count(){return this.tiles.size;}get ids(){return[...this.tiles.values()].filter(t=>t.model).map(t=>t.cell.id);}
   get contextCount(){return[...this.tiles.values()].filter(t=>t.model).length;}
+  get buildingCount(){return[...this.tiles.values()].reduce((sum,t)=>sum+(t.model?.data.buildings.length||0),0);}
+  get treeCount(){return[...this.tiles.values()].reduce((sum,t)=>sum+(t.model?.treeCount||0),0);}
+  get settled(){return !!this.manifest&&!!this.wanted.size&&!this.pending.size&&[...this.wanted].every(id=>this.failed.has(id)||!!this.tiles.get(id)?.model||this.failed.has('context-'+id)||this.failed.has('image-'+id));}
   setUnderground(inside:boolean){for(const tile of this.tiles.values())if(tile.model)tile.model.root.visible=!inside;}
   retry(){this.failed.clear();for(const[id,tile]of this.tiles)if(!tile.texture){this.remove(tile);this.tiles.delete(id);}if(!this.manifest)void this.loadManifest();this.wake();}
   private status(text:string){if(text!==this.statusText){this.statusText=text;this.onStatus(text);}}
-  private remove(tile:Tile){tile.contextPending?.abort();this.root.remove(tile.mesh);disposeObject(tile.mesh);releaseTexture(tile.texture);if(tile.model){this.root.remove(tile.model.root);disposeObject(tile.model.root);}this.onFeatures();}
+  private remove(tile:Tile){tile.contextPending?.abort();this.root.remove(tile.mesh);disposeObject(tile.mesh);releaseTexture(tile.texture);if(tile.model){this.root.remove(tile.model.root);tile.model.dispose();}this.onFeatures();}
   dispose(){this.disposed=true;this.abort.abort();this.pending.forEach(p=>p.abort());this.tiles.forEach(t=>this.remove(t));this.tiles.clear();this.root.clear();}
 }

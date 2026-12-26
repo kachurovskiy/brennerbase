@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type {RouteData} from '../data/types';
+import {TunnelAlignment} from './alignment';
 
 /** A feathered window follows the projected, physically positioned underground route.
  * This accounts for oblique sight lines: a vertical map cutout alone misses buried tubes. */
@@ -10,7 +11,8 @@ export class TunnelReveal {
   constructor(route:RouteData){
     this.canvas.width=512;this.canvas.height=512;this.context=this.canvas.getContext('2d')!;
     this.texture=new THREE.CanvasTexture(this.canvas);this.texture.minFilter=THREE.LinearFilter;this.texture.generateMipmaps=false;
-    this.points=route.main.map(p=>new THREE.Vector3(p.x,route.displayHeightM/1000,p.z));
+    const alignment=new TunnelAlignment(route);
+    this.points=Array.from({length:600},(_,i)=>alignment.point(i/599*alignment.west.length));
   }
   update(camera:THREE.PerspectiveCamera,enabled:boolean){
     camera.updateMatrixWorld();const matrix=new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);

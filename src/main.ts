@@ -78,7 +78,7 @@ function inspect(info:PickInfo,area=''){
 }
 function renderFeatures(){
   if(!scene)return;const query=$<HTMLInputElement>('#feature-search').value,features=scene.surroundings.features(query),list=$('#feature-list');list.replaceChildren();
-  $('#feature-count').textContent=features.length?`${features.length.toLocaleString()} matching features · showing ${Math.min(features.length,10)}`:scene.surroundings.count?'No matches in the loaded surroundings.':'Approach a place to load its surroundings.';
+  $('#feature-count').textContent=features.length?`${features.length===100?'100+':features.length} matching features · showing ${Math.min(features.length,10)}`:scene.surroundings.count?'No matches in the loaded surroundings.':'Approach a place to load its surroundings.';
   for(const feature of features.slice(0,10)){const button=document.createElement('button');button.textContent=feature.name;button.dataset.feature=feature.id;button.type='button';button.addEventListener('click',()=>{scene?.inspectFeature(feature.area,feature.id);setPanel(false);});list.append(button);}
   if(pendingFeature&&scene.surroundings.ids.includes(pendingFeature.area)){const pending=pendingFeature;pendingFeature=undefined;scene.inspectFeature(pending.area,pending.id,false);}
 }

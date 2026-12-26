@@ -1,13 +1,26 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { pointInPolygon, seededRandom } from './geometry';
+import { pointInPolygon, seededRandom, disposeObject } from './geometry';
 import type { PickInfo, SurfaceData } from './types';
+import {woodlandTrees,treeSilhouette,type TreeRecord} from './woodland';
+
+function surfaceMesh<T extends THREE.Mesh>(mesh:T):T{
+  // Terrain writes depth first, so trees and houses on hidden hills do not overdraw the foreground.
+  mesh.renderOrder=4;
+  for(const material of Array.isArray(mesh.material)?mesh.material:[mesh.material]){material.transparent=true;material.opacity=1;material.depthWrite=true;material.forceSinglePass=true;}
+  return mesh;
+}
 
 export class SurfaceModel {
   root = new THREE.Group();
   groups = new Map<string, THREE.Group>();
   private buildingFaces: { end: number; index: number }[] = [];
-  private treeRecords: { x:number; z:number; height:number; mapped:boolean; id:number }[] = [];
+  private treeRecords:TreeRecord[]=[];
+  private treeBatches:{mesh:THREE.InstancedMesh;indices:number[];x:number;z:number}[]=[];
+  private treeBatchIndex=new Uint16Array();private treeInstanceIndex=new Uint16Array();
+  private closeCrowns?:THREE.InstancedMesh;private closeTrunks?:THREE.InstancedMesh;
+  private treeGeometry?:THREE.BufferGeometry;private canopyGeometry?:THREE.BufferGeometry;
+  private treeOwners:number[]=[];private treeHeights: number[]=[];private treeAt={x:Infinity,z:Infinity};private roadsBuilt=false;
   private selection = new THREE.Group();
   private buildingsMesh?: THREE.Mesh;
   private facade?:THREE.InstancedMesh;private facadeOwners:number[]=[];
@@ -17,7 +30,8 @@ export class SurfaceModel {
       const group = new THREE.Group(); group.userData.component = id;
       this.groups.set(id, group); this.root.add(group);
     }
-    if(options.terrain!==false)this.buildTerrain(); this.buildBuildings(); this.buildRoads(); this.buildTrees();
+    if(options.terrain!==false)this.buildTerrain(); this.buildBuildings(); this.buildTrees();
+    this.updateDetail(options.detailAt?.x||0,options.detailAt?.z||0);
     this.root.add(this.selection);
   }
   elevation(x:number,z:number):number {
@@ -49,6 +63,7 @@ export class SurfaceModel {
     const geometries:THREE.BufferGeometry[]=[];let faces=0;
     this.data.buildings.forEach((building,index)=>{
       const points=building.points.slice(0,-1);if(points.length<3)return;
+      const holes=(building.holes||[]).map(r=>r.slice(0,-1)).filter(r=>r.length>=3);
       const ground=points.map(p=>this.elevation(p[0],p[1]));
       const roof=Math.max(...ground)+building.height,foundation=Math.min(...ground)-3;
       const vertices:number[]=[],colors:number[]=[];
@@ -59,20 +74,20 @@ export class SurfaceModel {
       const triangle=(a:number[],b:number[],c:number[],color:THREE.Color)=>{
         vertices.push(...a,...b,...c);for(let n=0;n<3;n++)colors.push(color.r,color.g,color.b);
       };
-      for(let i=0;i<points.length;i++){
-        const j=(i+1)%points.length,a=points[i],b=points[j];
+      for(const ring of [points,...holes])for(let i=0;i<ring.length;i++){
+        const j=(i+1)%ring.length,a=ring[i],b=ring[j];
         if(building.type==='roof'){
           const corners=[[-.16,-.16],[.16,-.16],[.16,.16],[-.16,.16]];
-          for(let k=0;k<4;k++){const c=corners[k],d=corners[(k+1)%4],p=[a[0]+c[0],ground[i],a[1]+c[1]],q=[a[0]+d[0],ground[i],a[1]+d[1]],r=[q[0],roof,q[2]],s=[p[0],roof,p[2]];triangle(p,q,r,wallColor);triangle(p,r,s,wallColor);}
+          for(let k=0;k<4;k++){const c=corners[k],d=corners[(k+1)%4],h=this.elevation(a[0],a[1]),p=[a[0]+c[0],h,a[1]+c[1]],q=[a[0]+d[0],h,a[1]+d[1]],r=[q[0],roof,q[2]],s=[p[0],roof,p[2]];triangle(p,q,r,wallColor);triangle(p,r,s,wallColor);}
         }else{
           triangle([a[0],foundation,a[1]],[b[0],foundation,b[1]],[b[0],roof,b[1]],wallColor);
           triangle([a[0],foundation,a[1]],[b[0],roof,b[1]],[a[0],roof,a[1]],wallColor);
         }
       }
       const shape=points.map(p=>new THREE.Vector2(p[0],p[1]));
-      const triangles=THREE.ShapeUtils.triangulateShape(shape,[]);
-      for(const [a,b,c]of triangles)triangle([points[a][0],roof,points[a][1]],[points[c][0],roof,points[c][1]],[points[b][0],roof,points[b][1]],roofColor);
-      if(building.type!=='roof'&&building.roofShape!=='flat'&&!['industrial','commercial','retail','warehouse'].includes(building.type)&&points.length<=8&&building.height<22){
+      const triangles=THREE.ShapeUtils.triangulateShape(shape,holes.map(r=>r.map(p=>new THREE.Vector2(p[0],p[1])))),roofPoints=[...points,...holes.flat()];
+      for(const [a,b,c]of triangles)triangle([roofPoints[a][0],roof,roofPoints[a][1]],[roofPoints[c][0],roof,roofPoints[c][1]],[roofPoints[b][0],roof,roofPoints[b][1]],roofColor);
+      if(!holes.length&&building.type!=='roof'&&building.roofShape!=='flat'&&!['industrial','commercial','retail','warehouse'].includes(building.type)&&points.length<=8&&building.height<22){
         let edge=0;for(let i=1;i<points.length;i++)if(points[i]&&Math.hypot(points[(i+1)%points.length][0]-points[i][0],points[(i+1)%points.length][1]-points[i][1])>Math.hypot(points[(edge+1)%points.length][0]-points[edge][0],points[(edge+1)%points.length][1]-points[edge][1]))edge=i;
         const a=points[edge],b=points[(edge+1)%points.length],len=Math.hypot(b[0]-a[0],b[1]-a[1]);
         if(len>0){
@@ -94,12 +109,16 @@ export class SurfaceModel {
     });
     if(!geometries.length)return;
     const merged=mergeGeometries(geometries)!;geometries.forEach(g=>g.dispose());
-    this.buildingsMesh=new THREE.Mesh(merged,new THREE.MeshStandardMaterial({vertexColors:true,roughness:.88,side:THREE.DoubleSide}));
+    this.buildingsMesh=surfaceMesh(new THREE.Mesh(merged,new THREE.MeshStandardMaterial({vertexColors:true,roughness:.88,side:THREE.DoubleSide})));
     this.buildingsMesh.userData.component='buildings';this.groups.get('buildings')!.add(this.buildingsMesh);
     this.updateDetail(this.options.detailAt?.x||0,this.options.detailAt?.z||0);
   }
   /** Refresh nearby facade instances as the bird moves within an already loaded cell. */
   updateDetail(x:number,z:number){
+    this.updateTrees(x,z);
+    const near=Math.max(Math.abs(x),Math.abs(z))<this.data.halfSize+1500;
+    if(near&&!this.roadsBuilt){this.buildRoads();this.roadsBuilt=true;}
+    this.groups.get('roads')!.visible=near;
     if(Math.hypot(x-this.facadeAt.x,z-this.facadeAt.z)<200)return;
     this.facadeAt={x,z};const matrices:THREE.Matrix4[]=[],owners:number[]=[],object=new THREE.Object3D();
     this.data.buildings.forEach((building,index)=>{
@@ -118,7 +137,7 @@ export class SurfaceModel {
     });
     if(this.facade){this.groups.get('buildings')!.remove(this.facade);this.facade.geometry.dispose();(this.facade.material as THREE.Material).dispose();this.facade=undefined;}
     this.facadeOwners=owners;if(!matrices.length)return;
-    this.facade=new THREE.InstancedMesh(new THREE.PlaneGeometry(1,1),new THREE.MeshStandardMaterial({color:'#3c5962',roughness:.36,metalness:.15,side:THREE.DoubleSide}),matrices.length);
+    this.facade=surfaceMesh(new THREE.InstancedMesh(new THREE.PlaneGeometry(1,1),new THREE.MeshStandardMaterial({color:'#3c5962',roughness:.36,metalness:.15,side:THREE.DoubleSide}),matrices.length));
     matrices.forEach((m,i)=>this.facade!.setMatrixAt(i,m));this.facade.userData.component='facades';this.facade.userData.area=this.buildingsMesh?.userData.area;this.facade.instanceMatrix.needsUpdate=true;this.facade.computeBoundingSphere();this.groups.get('buildings')!.add(this.facade);
   }
   private buildRoads() {
@@ -141,43 +160,48 @@ export class SurfaceModel {
     }
     for(const[vertices,color]of [[roadVertices,'#52514b'],[railVertices,'#454940'],[waterVertices,'#426d6d']] as const){
       const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));geometry.computeVertexNormals();
-      const mesh=new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({color,roughness:1,side:THREE.DoubleSide}));mesh.userData.component='roads';this.groups.get('roads')!.add(mesh);
+      const mesh=surfaceMesh(new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({color,roughness:1,side:THREE.DoubleSide})));mesh.userData.component='roads';this.groups.get('roads')!.add(mesh);
     }
   }
   private buildTrees() {
-    const random=seededRandom(this.data.id.split('').reduce((n,c)=>n+c.charCodeAt(0),0));
-    const edge=this.data.halfSize-15;
-    this.treeRecords=this.data.trees.filter(t=>Math.abs(t.point[0])<edge&&Math.abs(t.point[1])<edge).slice(0,4000).map(t=>({x:t.point[0],z:t.point[1],height:THREE.MathUtils.clamp(t.height||8+random()*5,3,28),mapped:true,id:t.id}));
-    const occupied=new Set<string>();
-    for(const road of this.data.roads)for(let i=1;i<road.points.length;i++){
-      const a=road.points[i-1],b=road.points[i],steps=Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/8);
-      for(let s=0;s<=steps;s++){const x=a[0]+(b[0]-a[0])*s/(steps||1),z=a[1]+(b[1]-a[1])*s/(steps||1);occupied.add(`${Math.round(x/8)},${Math.round(z/8)}`);}
+    this.treeRecords=woodlandTrees(this.data);const count=this.treeRecords.length;if(!count)return;
+    const silhouette=treeSilhouette(),a=new THREE.PlaneGeometry(1,1);a.translate(0,.5,0);const b=a.clone().rotateY(Math.PI/2),g=mergeGeometries([a,b])!;a.dispose();b.dispose();
+    this.treeGeometry=g;this.canopyGeometry=g.clone().scale(1.7,1.15,1.7);
+    const material=new THREE.MeshBasicMaterial({map:silhouette,alphaTest:.45,side:THREE.DoubleSide});
+    const bins=new Map<string,number[]>(),object=new THREE.Object3D(),random=seededRandom(901);
+    this.treeBatchIndex=new Uint16Array(count);this.treeInstanceIndex=new Uint16Array(count);
+    this.treeRecords.forEach((tree,i)=>{const key=Math.floor(tree.x/500)+','+Math.floor(tree.z/500);if(!bins.has(key))bins.set(key,[]);bins.get(key)!.push(i);this.treeHeights[i]=this.elevation(tree.x,tree.z);});
+    for(const[key,indices]of bins){
+      // Uniform deterministic order allows a sparse distant canopy without empty stripes.
+      for(let i=indices.length-1;i>0;i--){const j=Math.floor(random()*(i+1));[indices[i],indices[j]]=[indices[j],indices[i]];}
+      const mesh=surfaceMesh(new THREE.InstancedMesh(g,material,indices.length)),batch=this.treeBatches.length,[col,row]=key.split(',').map(Number);
+      mesh.userData.component='trees';mesh.userData.distantTrees=true;mesh.userData.treeOwners=indices;
+      indices.forEach((i,j)=>{const tree=this.treeRecords[i];object.position.set(tree.x,this.treeHeights[i],tree.z);object.scale.set(tree.height*.75,tree.height,tree.height*.75);object.rotation.y=i*2.399;object.updateMatrix();mesh.setMatrixAt(j,object.matrix);mesh.setColorAt(j,new THREE.Color().setHSL(.25+random()*.08,.2+random()*.16,.25+random()*.10));this.treeBatchIndex[i]=batch;this.treeInstanceIndex[i]=j;});
+      mesh.instanceMatrix.needsUpdate=true;mesh.computeBoundingSphere();mesh.boundingSphere!.radius+=30;this.groups.get('trees')!.add(mesh);this.treeBatches.push({mesh,indices,x:(col+.5)*500,z:(row+.5)*500});
     }
-    for(const forest of this.data.forests){
-      if(this.treeRecords.length>=2200)break;
-      const xs=forest.points.map(p=>p[0]),zs=forest.points.map(p=>p[1]);
-      const minX=Math.max(-edge,Math.min(...xs)),maxX=Math.min(edge,Math.max(...xs)),minZ=Math.max(-edge,Math.min(...zs)),maxZ=Math.min(edge,Math.max(...zs));
-      if(maxX<=minX||maxZ<=minZ)continue;
-      const attempts=Math.min(700,Math.ceil((maxX-minX)*(maxZ-minZ)/400));
-      for(let i=0;i<attempts&&this.treeRecords.length<2200;i++){
-        const x=minX+random()*(maxX-minX),z=minZ+random()*(maxZ-minZ);
-        if(!pointInPolygon(x,z,forest.points)||occupied.has(`${Math.round(x/8)},${Math.round(z/8)}`))continue;
-        if(this.data.buildings.some(b=>pointInPolygon(x,z,b.points)))continue;
-        this.treeRecords.push({x,z,height:8+random()*8,mapped:false,id:i});
-      }
-    }
-    const count=this.treeRecords.length;if(!count)return;
-    const trunk=new THREE.InstancedMesh(new THREE.CylinderGeometry(.18,.28,1,6),new THREE.MeshStandardMaterial({color:'#695f4a',roughness:1}),count);
-    const crownParts=Array.from({length:6},(_,i)=>{const g=new THREE.ConeGeometry(2.6-i*.35,2.7-i*.2,9,1),p=g.getAttribute('position');for(let j=0;j<p.count;j++){const v=new THREE.Vector3().fromBufferAttribute(p,j);if(v.y<0){const variation=.78+Math.sin(j*17.31+i*5.7)*.22;v.x*=variation;v.z*=variation;v.y+=Math.sin(j*8.2+i)*.3;p.setXYZ(j,v.x,v.y,v.z);}}g.translate(0,3.1+i*1.03,0);g.computeVertexNormals();return g;});
-    const crownGeometry=mergeGeometries(crownParts)!;crownParts.forEach(g=>g.dispose());
-    const crowns=new THREE.InstancedMesh(crownGeometry,new THREE.MeshStandardMaterial({color:'#a7bb91',roughness:1}),count);
-    const object=new THREE.Object3D();
-    this.treeRecords.forEach((tree,i)=>{
-      const y=this.elevation(tree.x,tree.z);object.position.set(tree.x,y+tree.height*.18,tree.z);object.scale.set(tree.height/10,tree.height*.36,tree.height/10);object.rotation.y=0;object.updateMatrix();trunk.setMatrixAt(i,object.matrix);
-      object.position.y=y;object.scale.setScalar(tree.height/10);object.rotation.y=random()*Math.PI;object.updateMatrix();crowns.setMatrixAt(i,object.matrix);
-      crowns.setColorAt(i,new THREE.Color().setHSL(.23+random()*.12,.16+random()*.2,.2+random()*.15));
+    const parts=Array.from({length:5},(_,i)=>{const g=new THREE.ConeGeometry(3.2-i*.47,3.8-i*.3,8,1),p=g.getAttribute('position');for(let j=0;j<p.count;j++)if(p.getY(j)<0){const s=.85+Math.sin(j*17.31+i*5.7)*.15;p.setXYZ(j,p.getX(j)*s,p.getY(j)+Math.sin(j*8.2+i)*.3,p.getZ(j)*s);}g.translate(0,3.2+i*1.25,0);g.computeVertexNormals();return g;});
+    const crown=mergeGeometries(parts)!;parts.forEach(p=>p.dispose());
+    this.closeCrowns=surfaceMesh(new THREE.InstancedMesh(crown,new THREE.MeshStandardMaterial({color:'#a7bb91',roughness:1}),2000));
+    this.closeTrunks=surfaceMesh(new THREE.InstancedMesh(new THREE.CylinderGeometry(.16,.27,1,5),new THREE.MeshStandardMaterial({color:'#695f4a',roughness:1}),2000));
+    for(const mesh of [this.closeCrowns,this.closeTrunks]){mesh.count=0;mesh.userData.component='trees';mesh.userData.closeTrees=true;this.groups.get('trees')!.add(mesh);}
+  }
+  private updateTrees(x:number,z:number){
+    if(!this.treeBatches.length||!this.closeCrowns||!this.closeTrunks||Math.hypot(x-this.treeAt.x,z-this.treeAt.z)<80)return;
+    this.treeAt={x,z};const object=new THREE.Object3D(),touched=new Set<THREE.InstancedMesh>();
+    for(const batch of this.treeBatches){const far=Math.hypot(batch.x-x,batch.z-z)>2200;batch.mesh.geometry=far?this.canopyGeometry!:this.treeGeometry!;batch.mesh.count=far?Math.ceil(batch.indices.length/4):batch.indices.length;}
+    const setDistant=(i:number)=>{const mesh=this.treeBatches[this.treeBatchIndex[i]].mesh;mesh.setMatrixAt(this.treeInstanceIndex[i],object.matrix);touched.add(mesh);};
+    for(const i of this.treeOwners){const t=this.treeRecords[i];object.position.set(t.x,this.treeHeights[i],t.z);object.scale.set(t.height*.75,t.height,t.height*.75);object.rotation.y=i*2.399;object.updateMatrix();setDistant(i);}
+    const nearby:{i:number;d:number}[]=[];
+    for(const batch of this.treeBatches){if(Math.abs(batch.x-x)>600||Math.abs(batch.z-z)>600)continue;for(const i of batch.indices){const t=this.treeRecords[i],d=(t.x-x)**2+(t.z-z)**2;if(d<350**2)nearby.push({i,d});}}
+    this.treeOwners=nearby.sort((a,b)=>a.d-b.d).slice(0,2000).map(t=>t.i);
+    this.treeOwners.forEach((i,j)=>{
+      const tree=this.treeRecords[i],y=this.treeHeights[i];object.position.set(tree.x,y,tree.z);object.rotation.y=i*2.399;object.scale.setScalar(tree.height/10);object.updateMatrix();this.closeCrowns!.setMatrixAt(j,object.matrix);
+      this.closeCrowns!.setColorAt(j,new THREE.Color().setHSL(.24+(i%13)*.006,.25,.26+(i%7)*.016));
+      object.position.y=y+tree.height*.17;object.scale.set(tree.height/10,tree.height*.34,tree.height/10);object.updateMatrix();this.closeTrunks!.setMatrixAt(j,object.matrix);
+      object.scale.set(0,0,0);object.updateMatrix();setDistant(i);
     });
-    for(const mesh of [trunk,crowns]){mesh.userData.component='trees';mesh.instanceMatrix.needsUpdate=true;mesh.computeBoundingSphere();this.groups.get('trees')!.add(mesh);}
+    for(const mesh of touched)mesh.instanceMatrix.needsUpdate=true;
+    for(const mesh of [this.closeCrowns,this.closeTrunks]){mesh.count=this.treeOwners.length;mesh.instanceMatrix.needsUpdate=true;if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;mesh.computeBoundingSphere();}
   }
   pick(hit:THREE.Intersection):PickInfo|null {
     const component=hit.object.userData.component;
@@ -186,7 +210,7 @@ export class SurfaceModel {
       const record=this.buildingFaces.find(f=>hit.faceIndex!<f.end);if(!record)return null;return this.selectBuilding(record.index);
     }
     if(component==='trees'&&hit.instanceId!==undefined){
-      return this.selectTree(hit.instanceId);
+      return this.selectTree(hit.object.userData.closeTrees?this.treeOwners[hit.instanceId]:hit.object.userData.treeOwners[hit.instanceId]);
     }
     return null;
   }
@@ -205,9 +229,10 @@ export class SurfaceModel {
     const height=Math.max(...building.points.map(p=>this.elevation(p[0],p[1])))+building.height;
     const positions=building.points.map(p=>new THREE.Vector3(p[0],height+.3,p[1]));
     const line=new THREE.Line(new THREE.BufferGeometry().setFromPoints(positions),new THREE.LineBasicMaterial({color:'#f5d19c',transparent:true,depthTest:false,depthWrite:false}));line.renderOrder=10;this.selection.add(line);
-    return{id:`building-${index}`,name:building.name||`Building · ${building.id}`,description:`Mapped ${building.type==='yes'?'building':building.type} footprint. Display height: ${Math.round(building.height)} m.`,evidence:`Height: ${building.heightSource}. Roof and facade are simplified illustrative volumes, not a photogrammetric model.`,source:`https://www.openstreetmap.org/way/${building.id}`};
+    return{id:`building-${index}`,name:building.name||`Building · ${building.id}`,description:`Mapped ${building.type==='yes'?'building':building.type} footprint. Display height: ${Math.round(building.height)} m.`,evidence:`Height: ${building.heightSource}. Roof and facade are simplified illustrative volumes, not a photogrammetric model.`,source:`https://www.openstreetmap.org/${building.osmType||'way'}/${building.id}`};
   }
   clearSelection(){this.selection.children.forEach(child=>{if(child instanceof THREE.Line){child.geometry.dispose();(child.material as THREE.Material).dispose();}});this.selection.clear();}
   buildingCenter(index:number){const b=this.data.buildings[index],x=b.points.reduce((n,p)=>n+p[0],0)/b.points.length,z=b.points.reduce((n,p)=>n+p[1],0)/b.points.length;return new THREE.Vector3(x,this.elevation(x,z)+b.height*.5,z);}
   get treeCount(){return this.treeRecords.length;}
+  dispose(){if(this.treeBatches.length)(this.treeBatches[0].mesh.material as THREE.MeshBasicMaterial).map?.dispose();disposeObject(this.root);this.treeGeometry?.dispose();this.canopyGeometry?.dispose();}
 }

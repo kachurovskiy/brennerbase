@@ -6,6 +6,7 @@ import {Navigation} from './navigation';
 import {TunnelAlignment,Underground,CHUNK_KM} from './underground';
 import {FlightPath} from '../flight/path';
 import {sampleMeshHeight} from '../data/terrain';
+import {coarseTube} from './alignment';
 import type {RouteData,TerrainMeta} from '../data/types';
 
 const route:RouteData=JSON.parse(readFileSync('public/data/route.json','utf8')),meta:TerrainMeta=JSON.parse(readFileSync('public/data/terrain.json','utf8'));
@@ -32,7 +33,7 @@ describe('one continuous camera',()=>{
   it('allows underground movement, normalizes diagonals and clears held inputs on blur',()=>{
     const nav=create();nav.restore([0,.79,0,0,.79,.02]);nav.hold('KeyW',true);nav.hold('KeyD',true);let time=1000;nav.update(time);const start=nav.camera.position.clone();
     for(let i=0;i<20;i++)nav.update(time+=50);
-    expect(nav.camera.position.distanceTo(start)).toBeGreaterThan(.001);expect(nav.camera.position.distanceTo(start)).toBeLessThan(.0015);
+    expect(nav.camera.position.distanceTo(start)).toBeGreaterThan(.04);expect(nav.camera.position.distanceTo(start)).toBeLessThan(.36);
     nav.hold('KeyW',false);nav.hold('KeyD',false);nav.hold('KeyQ',true);nav.update(time+=50);expect(nav.camera.position.y).toBeLessThan(.79);
     window.dispatchEvent(new Event('blur'));const end=nav.camera.position.clone();nav.update(time+=5000);nav.update(time+=50);expect(nav.camera.position.equals(end)).toBe(true);nav.dispose();
   });
@@ -58,17 +59,62 @@ describe('one continuous camera',()=>{
     const fast=nav.snapshot().velocity;nav.hold('KeyW',false);for(let i=0;i<70;i++)nav.update(time+=50);
     expect(fast).toBeGreaterThan(5);expect(nav.snapshot().velocity).toBe(0);const stopped=nav.camera.position.clone();nav.update(time+=50);expect(nav.camera.position.equals(stopped)).toBe(true);nav.dispose();
   });
+  it('maintains useful ground-level speed after close inspection and across frame rates',()=>{
+    const fly=(frameMs:number,diagonal=false,precision=false)=>{
+      const nav=new Navigation({addEventListener(){}} as unknown as HTMLCanvasElement,route,meta,()=>.6,()=>{});
+      nav.restore([-10,.605,-10,-10,.605,-10.01]);nav.hold('KeyW',true);if(diagonal)nav.hold('KeyD',true);if(precision)nav.hold('KeyC',true);
+      const start=nav.camera.position.clone();nav.update(1000);for(let t=frameMs;t<=2000;t+=frameMs)nav.update(1000+t);
+      const distance=start.distanceTo(nav.camera.position);nav.dispose();return distance;
+    };
+    const fast=fly(20);expect(fast).toBeGreaterThan(.1);expect(fast).toBeLessThan(.15);
+    expect(fly(200)).toBeCloseTo(fast,8);expect(fly(20,true)).toBeCloseTo(fast,8);expect(fly(20,false,true)).toBeCloseTo(fast*.15,8);
+  });
+  it('dollies gently for wheel, trackpad and line input without changing heading or amplifying a distant pivot',()=>{
+    const wheel=(delta:number,mode:number,targetDistance:number)=>{
+      const nav=new Navigation({addEventListener(){}} as unknown as HTMLCanvasElement,route,meta,()=>.6,()=>{});
+      nav.restore([-10,.605,-10,-10,.605,-10+targetDistance]);const start=nav.camera.position.clone(),direction=nav.controls.target.clone().sub(start);
+      nav.scroll(delta,mode);nav.update(1000);for(let t=20;t<=1000;t+=20)nav.update(1000+t);
+      expect(nav.controls.target.clone().sub(nav.camera.position).distanceTo(direction)).toBeLessThan(1e-10);
+      const distance=start.distanceTo(nav.camera.position);nav.dispose();return distance;
+    };
+    expect(wheel(100,0,100)).toBeCloseTo(wheel(100,0,.01),8);
+    expect(wheel(3,1,1)).toBeCloseTo(wheel(48,0,1),8);expect(wheel(6000,0,100)).toBeLessThan(.013);
+    expect(wheel(10,0,1)).toBeLessThan(wheel(100,0,1));
+    const nav=create();nav.restore([-10,.65,-10,-10,.65,-9]);for(let i=0;i<50;i++)nav.scroll(-6000);
+    const start=nav.camera.position.clone();nav.update(1000);for(let t=20;t<=1000;t+=20)nav.update(1000+t);expect(nav.camera.position.distanceTo(start)).toBeLessThan(.2);
+    nav.scroll(100);window.dispatchEvent(Object.assign(new Event('keydown'),{code:'Escape'}));const end=nav.camera.position.clone();nav.update(2100);expect(nav.camera.position.equals(end)).toBe(true);nav.dispose();
+  });
 });
 describe('continuous underground detail',()=>{
   it('anchors both circular bores to the mapped alignments and preserves diameter',()=>{
     const alignment=new TunnelAlignment(route);
     for(const progress of [0,.15,.55,.88,1]){
       const d=progress*alignment.west.length,west=alignment.west.at(progress),east=alignment.east.at(alignment.east.nearest(west));
-      expect(alignment.point(d,-35).distanceTo(new THREE.Vector3(west.x,.79,west.z))).toBeLessThan(.00001);
-      expect(alignment.point(d,35).distanceTo(new THREE.Vector3(east.x,.79,east.z))).toBeLessThan(.00001);
+      expect(alignment.point(d,-35).distanceTo(new THREE.Vector3(west.x,alignment.axisElevation(d),west.z))).toBeLessThan(.00001);
+      expect(alignment.point(d,35).distanceTo(new THREE.Vector3(east.x,alignment.axisElevation(d),east.z))).toBeLessThan(.00001);
       expect(alignment.point(d,-35-4.05).distanceTo(alignment.point(d,-35+4.05))).toBeCloseTo(.0081,7);
       expect(alignment.point(d,-3,-12).distanceTo(alignment.point(d,3,-12))).toBeCloseTo(.006,7);
     }
+  });
+  it('uses a continuous rising and falling profile, with buried crowns near Innsbruck',()=>{
+    const alignment=new TunnelAlignment(route),manifest=JSON.parse(readFileSync('public/data/world/manifest.json','utf8'));
+    expect(alignment.railElevation(0)).toBeCloseTo(.6);expect(alignment.railElevation(alignment.summit)).toBeCloseTo(.79);expect(alignment.railElevation(alignment.west.length)).toBeCloseTo(.745);
+    let previous=alignment.axisElevation(0);
+    for(let d=.05;d<alignment.west.length;d+=.05){const h=alignment.axisElevation(d);expect(Math.abs(h-previous)).toBeLessThan(.0004);previous=h;}
+    for(let d=0;d<2;d+=.05)for(const x of [-35,35]){
+      const p=alignment.point(d,x),cell=manifest.tiles.find((c:{center:{x:number;z:number}})=>Math.abs(p.x-c.center.x)<2&&Math.abs(p.z-c.center.z)<2),bytes=readFileSync('public/data/world/'+cell.terrain);
+      const col=(p.x-cell.center.x+2)/4*128,row=(p.z-cell.center.z+2)/4*128,c=Math.floor(col),r=Math.floor(row),a=col-c,b=row-r;
+      const h=(dx:number,dz:number)=>bytes.readUInt16LE(((r+dz)*129+c+dx)*2),elevation=a+b<=1?h(0,0)+a*(h(1,0)-h(0,0))+b*(h(0,1)-h(0,0)):h(1,1)+(1-a)*(h(0,1)-h(1,1))+(1-b)*(h(1,0)-h(1,1));
+      expect(p.y*1000+4.4,`Crown at ${d.toFixed(2)} km`).toBeLessThan(elevation);
+    }
+  });
+  it('coarse tube rings meet every detailed chunk at the same position and elevation',()=>{
+    const alignment=new TunnelAlignment(route),geometry=coarseTube(alignment,-35,0,.0044),chainage=geometry.getAttribute('chainage'),positions=geometry.getAttribute('position');
+    for(let d=CHUNK_KM;d<alignment.west.length;d+=CHUNK_KM){
+      let ring=-1;for(let i=0;i<chainage.count;i+=13)if(Math.abs(chainage.getX(i)-d)<.000003){ring=i;break;}
+      expect(ring).toBeGreaterThanOrEqual(0);const expected=alignment.point(d,-35+4.4);expect(new THREE.Vector3().fromBufferAttribute(positions,ring).distanceTo(expected)).toBeLessThan(.000003);
+    }
+    geometry.dispose();
   });
   it('retains a bounded, contiguous window while moving and unloads detail at corridor scale',()=>{
     const underground=new Underground(route),alignment=underground.alignment,d=.55*alignment.west.length;

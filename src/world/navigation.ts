@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {FlightPath} from '../flight/path';
+import {TunnelAlignment} from './alignment';
 import type {Point,RouteData,TerrainMeta} from '../data/types';
 
 export interface NavigationSnapshot {pose:number[];progress:number;playing:boolean;direction:number;speed:number;range:number;velocity:number;heading:number;locked:boolean}
@@ -12,11 +13,12 @@ export class Navigation {
   private keys=new Set<string>();private events=new AbortController();private lastTime=0;
   private drag?:{x:number;y:number;id:number;pan:boolean};
   private velocity=new THREE.Vector3();private bank=0;
+  private wheelRemaining=0;private alignment:TunnelAlignment;
   private routeStop=false;
   private transition?:{from:THREE.Vector3;to:THREE.Vector3;fromTarget:THREE.Vector3;target:THREE.Vector3;elapsed:number};
   private followHeight=1.2;private followDistance=1;
   constructor(private canvas:HTMLCanvasElement,route:RouteData,private meta:TerrainMeta,private ground:(p:Point)=>number,private wake:()=>void){
-    this.path=new FlightPath(route.main);
+    this.path=new FlightPath(route.main);this.alignment=new TunnelAlignment(route);
     const options={signal:this.events.signal};
     // Both mouse buttons look from the bird's position; middle drag translates.
     canvas.addEventListener('pointerdown',e=>{
@@ -33,17 +35,17 @@ export class Navigation {
     const release=(e:PointerEvent)=>{if(this.drag?.id===e.pointerId){this.drag=undefined;if(canvas.hasPointerCapture(e.pointerId))canvas.releasePointerCapture(e.pointerId);}};
     canvas.addEventListener('pointerup',release,options);canvas.addEventListener('pointercancel',release,options);
     canvas.addEventListener('contextmenu',e=>e.preventDefault(),options);
-    canvas.addEventListener('wheel',e=>{e.preventDefault();this.zoom(Math.exp(-THREE.MathUtils.clamp(e.deltaY,-600,600)*.0015));},{...options,passive:false});
+    canvas.addEventListener('wheel',e=>{e.preventDefault();this.scroll(e.deltaY,e.deltaMode);},{...options,passive:false});
     canvas.addEventListener('keydown',e=>{
       if(e.ctrlKey||e.metaKey||e.altKey)return;
-      if(['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','KeyJ','KeyL','KeyI','KeyK','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight'].includes(e.code)){e.preventDefault();this.hold(e.code,true);}
+      if(['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','KeyJ','KeyL','KeyI','KeyK','KeyC','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight'].includes(e.code)){e.preventDefault();this.hold(e.code,true);}
       else if(e.code==='Space'){e.preventDefault();if(!e.repeat)this.toggleFollow();}
       else if(e.code==='Home'||e.code==='End'){e.preventDefault();this.seek(e.code==='Home'?0:1);}
       else if(e.code==='KeyF'&&!e.repeat)void this.capturePointer();
     },options);
-    window.addEventListener('keydown',e=>{if(e.code==='Escape'){this.releasePointer();this.pause();this.keys.clear();this.transition=undefined;this.velocity.set(0,0,0);}},options);
+    window.addEventListener('keydown',e=>{if(e.code==='Escape'){this.releasePointer();this.pause();this.keys.clear();this.transition=undefined;this.velocity.set(0,0,0);this.wheelRemaining=0;}},options);
     window.addEventListener('keyup',e=>this.hold(e.code,false),options);
-    const clear=()=>{this.keys.clear();this.drag=undefined;this.velocity.set(0,0,0);this.lastTime=0;};
+    const clear=()=>{this.keys.clear();this.drag=undefined;this.velocity.set(0,0,0);this.wheelRemaining=0;this.lastTime=0;};
     window.addEventListener('blur',()=>{clear();this.pause();},options);
     canvas.addEventListener('blur',()=>{if(!this.locked)clear();},options);
     document.addEventListener('visibilitychange',()=>{if(document.hidden){clear();this.pause();}},options);
@@ -54,7 +56,7 @@ export class Navigation {
   async capturePointer(){this.pause();try{await this.canvas.requestPointerLock();}catch{}this.canvas.focus({preventScroll:true});this.wake();}
   releasePointer(){if(this.locked)document.exitPointerLock();}
   travel(position:THREE.Vector3,target:THREE.Vector3,animate=true){
-    this.pause();this.routeStop=false;this.keys.clear();this.velocity.set(0,0,0);
+    this.pause();this.routeStop=false;this.keys.clear();this.velocity.set(0,0,0);this.wheelRemaining=0;
     if(animate&&!matchMedia('(prefers-reduced-motion: reduce)').matches)this.transition={from:this.camera.position.clone(),to:position.clone(),fromTarget:this.controls.target.clone(),target:target.clone(),elapsed:0};
     else {this.transition=undefined;this.camera.position.copy(position);this.controls.target.copy(target);this.controls.update();}this.wake();
   }
@@ -64,10 +66,10 @@ export class Navigation {
     s.theta+=yaw;s.phi=THREE.MathUtils.clamp(s.phi+pitch,.02,Math.PI-.02);
     this.controls.target.copy(this.camera.position).add(new THREE.Vector3().setFromSpherical(s));this.controls.update();this.wake();
   }
-  hold(code:string,down:boolean){if(down){this.pause();this.routeStop=false;this.transition=undefined;this.keys.add(code);}else this.keys.delete(code);this.wake();}
+  hold(code:string,down:boolean){if(down){this.pause();this.routeStop=false;this.transition=undefined;this.wheelRemaining=0;this.keys.add(code);}else this.keys.delete(code);this.wake();}
   pause(){if(this.playing)this.lastTime=0;this.playing=false;this.wake();}
   frame(target:THREE.Vector3,range:number,animate=true){
-    this.pause();this.routeStop=false;this.keys.clear();this.velocity.set(0,0,0);
+    this.pause();this.routeStop=false;this.keys.clear();this.velocity.set(0,0,0);this.wheelRemaining=0;
     const offset=this.camera.position.clone().sub(this.controls.target).normalize();
     if(offset.y<.15)offset.set(.65,.65,.7).normalize();
     const to=target.clone().addScaledVector(offset,range);
@@ -83,11 +85,11 @@ export class Navigation {
   seek(fraction:number){
     this.progress=THREE.MathUtils.clamp(fraction,0,1);const p=this.path.at(this.progress);
     const currentGround=this.ground(this.controls.target),underground=this.controls.target.y<currentGround-.06&&this.range<.8;
-    this.frame(new THREE.Vector3(p.x,underground?.79:this.ground(p),p.z),THREE.MathUtils.clamp(this.range,.07,2.4));this.routeStop=true;
+    this.frame(new THREE.Vector3(p.x,underground?this.alignment.axisElevation(this.progress*this.alignment.west.length):this.ground(p),p.z),THREE.MathUtils.clamp(this.range,.07,2.4));this.routeStop=true;
   }
   toggleFollow(){
     if(this.playing){this.pause();return;}
-    this.transition=undefined;this.velocity.set(0,0,0);this.progress=this.path.nearest(this.camera.position);
+    this.transition=undefined;this.velocity.set(0,0,0);this.wheelRemaining=0;this.progress=this.path.nearest(this.camera.position);
     if(this.progress>=.999)this.direction=-1;else if(this.progress<=.001)this.direction=1;
     this.followHeight=THREE.MathUtils.clamp(this.camera.position.y-this.ground(this.camera.position),.25,2.5);
     this.followDistance=THREE.MathUtils.clamp(this.range*.55,.35,1.8);
@@ -98,16 +100,26 @@ export class Navigation {
     this.playing=true;this.lastTime=0;this.wake();
   }
   reverse(){this.direction*=-1;this.wake();}
-  zoom(factor:number){this.pause();this.routeStop=false;this.transition=undefined;const offset=this.camera.position.clone().sub(this.controls.target);offset.setLength(THREE.MathUtils.clamp(offset.length()/factor,.0008,140));this.camera.position.copy(this.controls.target).add(offset);this.controls.update();this.wake();}
+  /** Smooth camera-relative dolly. Neither an old inspection pivot nor wheel acceleration can teleport the bird. */
+  scroll(delta:number,mode=0){
+    if(!Number.isFinite(delta))return;
+    this.pause();this.routeStop=false;this.transition=undefined;
+    const pixels=delta*(mode===1?16:mode===2?800:1),units=THREE.MathUtils.clamp(-pixels/100,-2,2);
+    const clearance=Math.abs(this.camera.position.y-this.ground(this.camera.position)),bore=this.alignment.boreDistance(this.camera.position);
+    const step=bore<.015?THREE.MathUtils.clamp(bore*.15,.0005,.002):THREE.MathUtils.clamp(clearance*.08,.006,.06);
+    if(Math.sign(units)!==Math.sign(this.wheelRemaining))this.wheelRemaining=0;
+    this.wheelRemaining=THREE.MathUtils.clamp(this.wheelRemaining+units*step,-step*3,step*3);this.wake();
+  }
+  zoom(factor:number){if(factor>0&&Number.isFinite(factor))this.scroll(-Math.log(factor)*350);}
   get range(){return this.camera.position.distanceTo(this.controls.target);}
   updateClipping(surfaceDistance:number,tunnelDistance:number){
     // A centimetre-scale near plane at regional distances wastes depth precision.
-    const near=THREE.MathUtils.clamp(Math.min(this.range*.003,surfaceDistance*.04,tunnelDistance*.02),.00002,.2);
+    const near=THREE.MathUtils.clamp(Math.min(surfaceDistance*.04,tunnelDistance*.02),.00002,.2);
     if(Math.abs(this.camera.near-near)>near*.01){this.camera.near=near;this.camera.updateProjectionMatrix();}
   }
   update(time:number){
-    if(document.querySelector('dialog[open]')){this.playing=false;this.keys.clear();this.velocity.set(0,0,0);this.lastTime=0;return false;}
-    const elapsed=this.lastTime?Math.max(0,(time-this.lastTime)/1000):0,dt=Math.min(.05,elapsed);this.lastTime=time;
+    if(document.querySelector('dialog[open]')){this.playing=false;this.keys.clear();this.velocity.set(0,0,0);this.wheelRemaining=0;this.lastTime=0;return false;}
+    const elapsed=this.lastTime?Math.max(0,(time-this.lastTime)/1000):0,dt=Math.min(.25,elapsed);this.lastTime=time;
     let active=false;
     if(this.transition){
       const t=this.transition;t.elapsed+=Math.min(.5,elapsed);const fraction=Math.min(1,t.elapsed/.9),ease=1-(1-fraction)**3;
@@ -130,14 +142,22 @@ export class Navigation {
       const right=new THREE.Vector3().crossVectors(forward,new THREE.Vector3(0,1,0)).normalize();
       const move=forward.multiplyScalar(pressed('KeyW','ArrowUp')-pressed('KeyS','ArrowDown')).addScaledVector(right,pressed('KeyD','ArrowRight')-pressed('KeyA','ArrowLeft'));
       move.y+=pressed('KeyE')-pressed('KeyQ');if(move.lengthSq()>1)move.normalize();
-      const p=this.path.at(this.path.nearest(this.camera.position)),tubeDistance=Math.hypot(this.camera.position.x-p.x,this.camera.position.z-p.z,this.camera.position.y-.79);
-      const proximity=Math.min(Math.abs(this.camera.position.y-this.ground(this.camera.position)),tubeDistance);
-      const cruise=THREE.MathUtils.clamp(Math.min(this.range*.06,Math.max(.003,proximity*.35)),.0015,.24)*(this.speed/.6)*(pressed('ShiftLeft','ShiftRight')?4:1);
-      move.multiplyScalar(cruise);this.velocity.lerp(move,1-Math.exp(-(move.lengthSq()?5:9)*dt));
+      const bore=this.alignment.boreDistance(this.camera.position),clearance=Math.abs(this.camera.position.y-this.ground(this.camera.position));
+      const base=bore<.015?THREE.MathUtils.lerp(.008,.06,THREE.MathUtils.smoothstep(bore,.004,.015)):THREE.MathUtils.clamp(.06+clearance*.18,.06,.36);
+      const cruise=base*(this.speed/.6)*(pressed('ShiftLeft','ShiftRight')?4:1)*(pressed('KeyC')?.15:1);
+      move.multiplyScalar(cruise);const rate=move.lengthSq()?6:10,decay=Math.exp(-rate*dt);
+      // Analytic integration keeps acceleration and distance consistent at different frame rates.
+      const step=move.clone().multiplyScalar(dt).addScaledVector(this.velocity.clone().sub(move),(1-decay)/rate);
+      this.velocity.lerp(move,1-decay);
       if(this.velocity.length()<.000001&&move.lengthSq()===0)this.velocity.set(0,0,0);
-      const step=this.velocity.clone().multiplyScalar(dt);this.camera.position.add(step);this.controls.target.add(step);
+      this.camera.position.add(step);this.controls.target.add(step);
       this.look((pressed('KeyJ')-pressed('KeyL'))*dt,(pressed('KeyK')-pressed('KeyI'))*dt);
       active=true;
+    }
+    if(this.wheelRemaining){
+      const distance=this.wheelRemaining*(1-Math.exp(-14*dt)),step=this.controls.target.clone().sub(this.camera.position).normalize().multiplyScalar(distance);
+      this.camera.position.add(step);this.controls.target.add(step);this.wheelRemaining-=distance;
+      if(Math.abs(this.wheelRemaining)<.000001)this.wheelRemaining=0;active=true;
     }
     const {bounds}=this.meta;
     const clamped=this.camera.position.clone();clamped.x=THREE.MathUtils.clamp(clamped.x,bounds.minX/1000+.1,bounds.maxX/1000-.1);clamped.z=THREE.MathUtils.clamp(clamped.z,-bounds.maxY/1000+.1,-bounds.minY/1000-.1);clamped.y=THREE.MathUtils.clamp(clamped.y,-1,12);
