@@ -21,12 +21,12 @@ export function terrainIndices(size:number,step:number){
   }
   return new THREE.BufferAttribute(new Uint32Array(index),1);
 }
-interface Tile {cell:WorldCell;mesh:THREE.Mesh;heights:Float32Array;texture?:THREE.Texture;model?:SurfaceModel;contextPending?:AbortController}
+interface Tile {cell:WorldCell;mesh:THREE.Mesh;heights:Float32Array;texture?:THREE.Texture;model?:SurfaceModel;contextPending?:AbortController;imagePending?:AbortController}
 export function drapeUV(geometry:THREE.BufferGeometry,corners:number[][]){
   const uv=geometry.getAttribute('uv');for(let i=0;i<uv.count;i++){const u=uv.getX(i),v=1-uv.getY(i);uv.setXY(i,THREE.MathUtils.lerp(THREE.MathUtils.lerp(corners[0][0],corners[1][0],u),THREE.MathUtils.lerp(corners[2][0],corners[3][0],u),v),THREE.MathUtils.lerp(THREE.MathUtils.lerp(corners[0][1],corners[1][1],u),THREE.MathUtils.lerp(corners[2][1],corners[3][1],u),v));}uv.needsUpdate=true;
 }
-export async function landscapeTexture(url:string,signal:AbortSignal){
-  const response=await fetch(url,{signal});if(!response.ok)throw new Error('Imagery unavailable');
+export async function landscapeTexture(url:string,signal:AbortSignal,retry=false){
+  const response=await fetch(url,{signal,cache:retry?'reload':'default'});if(!response.ok)throw new Error('Imagery unavailable');
   const bitmap=await createImageBitmap(await response.blob(),{imageOrientation:'flipY'}),texture=new THREE.Texture(bitmap);texture.colorSpace=THREE.SRGBColorSpace;texture.anisotropy=8;texture.needsUpdate=true;return texture;
 }
 function releaseTexture(texture?:THREE.Texture){if(texture){(texture.image as ImageBitmap)?.close?.();texture.dispose();}}
@@ -35,43 +35,64 @@ function releaseTexture(texture?:THREE.Texture){if(texture){(texture.image as Im
 export class WorldTiles {
   readonly root=new THREE.Group();readonly holes={value:Array.from({length:16},()=>new THREE.Vector3(1e6,1e6,0))};
   readonly ready:Promise<void>;manifest?:WorldManifest;
-  private tiles=new Map<string,Tile>();private pending=new Map<string,AbortController>();private failed=new Set<string>();private wanted=new Set<string>();
-  private abort=new AbortController();private disposed=false;private statusText='';private tick=0;private lastCamera=new THREE.Vector3();
+  private tiles=new Map<string,Tile>();private pending=new Map<string,AbortController>();private wanted=new Set<string>();
+  private failures=new Map<string,{attempt:number;at:number}>();private retryTimer?:ReturnType<typeof setTimeout>;private retryAt=Infinity;
+  private abort=new AbortController();private disposed=false;private statusText='';private lastCamera=new THREE.Vector3();private underground=false;private manifestPending=false;
   private lodIndices=new Map<number,THREE.BufferAttribute>();
   constructor(private ground:(p:Point)=>number,private wake:()=>void,private onStatus:(message:string)=>void,private onFeatures:()=>void,private configure:(mesh:THREE.Mesh)=>void){
     this.root.name='streamed-world';this.ready=this.loadManifest();
+    window.addEventListener('online',()=>this.retry(),{signal:this.abort.signal});
   }
-  private async loadManifest(){try{const r=await fetch(`${import.meta.env.BASE_URL}data/world/manifest.json`,{signal:this.abort.signal});if(!r.ok)throw new Error();this.manifest=await r.json();this.wake();}catch{if(!this.disposed)this.status('Detailed landscape unavailable · regional terrain remains usable');}}
+  private canLoad(key:string){return (this.failures.get(key)?.at??0)<=performance.now();}
+  private attempt(key:string){const failure=this.failures.get(key);if(failure)failure.at=Infinity;return !!failure;}
+  private failed(key:string){
+    const attempt=(this.failures.get(key)?.attempt??0)+1;
+    this.failures.set(key,{attempt,at:performance.now()+Math.min(60000,2000*2**(attempt-1))});this.scheduleRetry();
+  }
+  private scheduleRetry(){
+    const at=Math.min(...[...this.failures.values()].map(f=>f.at).filter(t=>t>performance.now()));
+    if(at===this.retryAt)return;clearTimeout(this.retryTimer);this.retryAt=at;
+    if(Number.isFinite(at))this.retryTimer=setTimeout(()=>{this.retryAt=Infinity;if(!this.disposed)this.wake();},Math.max(0,at-performance.now()));
+  }
+  private async loadManifest(){
+    this.manifestPending=true;const retry=this.attempt('manifest');
+    try{const r=await fetch(`${import.meta.env.BASE_URL}data/world/manifest.json`,{signal:AbortSignal.any([this.abort.signal,AbortSignal.timeout(25000)]),cache:retry?'reload':'default'});if(!r.ok)throw new Error();const manifest:WorldManifest=await r.json();if(!this.disposed){this.manifest=manifest;this.failures.delete('manifest');}}
+    catch{if(!this.disposed){this.failed('manifest');this.status('Detailed landscape unavailable · retrying automatically');}}
+    finally{this.manifestPending=false;if(!this.disposed)this.wake();}
+  }
   update(camera:THREE.Vector3,target:THREE.Vector3,_range:number){
-    if(!this.manifest)return;this.lastCamera.copy(camera);this.tick++;
+    if(this.disposed)return;
+    if(!this.manifest){if(!this.manifestPending&&this.canLoad('manifest'))void this.loadManifest();return;}this.lastCamera.copy(camera);
     const distance=(c:WorldCell)=>Math.hypot(c.center.x-camera.x,c.center.z-camera.z);
     const direction=target.clone().sub(camera);direction.y=0;direction.normalize();
     // Always retain the cells beneath the bird; then favour scenery ahead of it.
     const priority=(c:WorldCell)=>{const d=distance(c);return d<3?d:d-Math.max(0,(c.center.x-camera.x)*direction.x+(c.center.z-camera.z)*direction.z)*.35;};
     const nearby=this.manifest.tiles.filter(c=>distance(c)<12).sort((a,b)=>priority(a)-priority(b)).slice(0,16);
     this.wanted=new Set(nearby.map(c=>c.id));
+    for(const key of this.failures.keys())if(key!=='manifest'&&!this.wanted.has(key.slice(key.indexOf(':')+1)))this.failures.delete(key);
     for(const[id,tile]of this.tiles)if(!this.wanted.has(id)){this.remove(tile);this.tiles.delete(id);}
     for(const[id,pending]of this.pending)if(!this.wanted.has(id)){pending.abort();this.pending.delete(id);}
-    for(const cell of nearby){if(this.pending.size>=4)break;if(!this.tiles.has(cell.id)&&!this.failed.has(cell.id)&&!this.pending.has(cell.id))void this.load(cell);}
-    const contextWanted=this.wanted;
+    for(const cell of nearby){if(this.pending.size>=4)break;if(!this.tiles.has(cell.id)&&this.canLoad('terrain:'+cell.id)&&!this.pending.has(cell.id))void this.load(cell);}
     let loadingContexts=[...this.tiles.values()].filter(t=>t.contextPending).length;
-    for(const tile of this.tiles.values()){
+    let loadingImages=[...this.tiles.values()].filter(t=>t.imagePending).length;
+    // Load in the same near/ahead order as terrain, not completion order of old requests.
+    for(const cell of nearby){const tile=this.tiles.get(cell.id);if(!tile)continue;
       const distanceToCell=Math.hypot(Math.max(0,Math.abs(camera.x-tile.cell.center.x)-2),Math.max(0,Math.abs(camera.z-tile.cell.center.z)-2)),step=distanceToCell<2?1:distanceToCell<5?2:4;
       if(tile.mesh.userData.step!==step){if(!this.lodIndices.has(step))this.lodIndices.set(step,terrainIndices(this.manifest.size,step));tile.mesh.geometry.setIndex(this.lodIndices.get(step)!);tile.mesh.userData.step=step;}
-      if(loadingContexts<2&&tile.mesh.visible&&contextWanted.has(tile.cell.id)&&!tile.model&&!tile.contextPending&&!this.failed.has('context-'+tile.cell.id)){loadingContexts++;void this.loadContext(tile);}
-      if(!contextWanted.has(tile.cell.id)&&tile.model){this.root.remove(tile.model.root);tile.model.dispose();tile.model=undefined;this.onFeatures();}
-      if(!contextWanted.has(tile.cell.id))tile.contextPending?.abort();
+      if(loadingImages<4&&!tile.texture&&!tile.imagePending&&this.canLoad('image:'+cell.id)){loadingImages++;void this.loadImage(tile);}
+      if(loadingContexts<2&&!tile.model&&!tile.contextPending&&this.canLoad('context:'+cell.id)){loadingContexts++;void this.loadContext(tile);}
       if(tile.model?.root.visible)tile.model.updateDetail((camera.x-tile.cell.center.x)*1000,(camera.z-tile.cell.center.z)*1000);
     }
     let i=0;for(const tile of this.tiles.values())if(tile.mesh.visible)this.holes.value[i++].set(tile.cell.center.x,tile.cell.center.z,this.manifest.tileSizeM/2000);
     while(i<16)this.holes.value[i++].set(1e6,1e6,0);
     const contexts=[...this.tiles.values()].filter(t=>t.model).length;
-    this.status(this.pending.size||loadingContexts?`Streaming landscape · ${this.tiles.size} terrain / ${contexts} scenery cells ready`:this.failed.size?'Some scenery unavailable · retry from the map':`${this.tiles.size} terrain cells · ${contexts} scenery cells · satellite landscape`);
+    this.status(this.failures.size?'Some scenery unavailable · retrying automatically':this.pending.size||loadingContexts||loadingImages?`Streaming landscape · ${this.tiles.size} terrain / ${contexts} scenery cells ready`:`${this.tiles.size} terrain cells · ${contexts} scenery cells · satellite landscape`);
+    this.scheduleRetry();
   }
   private async load(cell:WorldCell){
-    const abort=new AbortController();this.pending.set(cell.id,abort);
+    const abort=new AbortController(),key='terrain:'+cell.id,retry=this.attempt(key);this.pending.set(cell.id,abort);
     try{
-      const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(25000)]),response=await fetch(`${import.meta.env.BASE_URL}data/world/${cell.terrain}`,{signal});if(!response.ok)throw new Error('Missing elevation');
+      const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(25000)]),response=await fetch(`${import.meta.env.BASE_URL}data/world/${cell.terrain}`,{signal,cache:retry?'reload':'default'});if(!response.ok)throw new Error('Missing elevation');
       const buffer=await response.arrayBuffer(),{size,tileSizeM}=this.manifest!;if(buffer.byteLength!==size*size*2)throw new Error('Incomplete elevation');
       if(this.disposed||abort.signal.aborted||!this.wanted.has(cell.id))return;
       const view=new DataView(buffer),heights=new Float32Array(size*size),geometry=new THREE.PlaneGeometry(tileSizeM/1000,tileSizeM/1000,size-1,size-1);geometry.rotateX(-Math.PI/2);
@@ -82,31 +103,35 @@ export class WorldTiles {
       }
       geometry.computeVertexNormals();drapeUV(geometry,cell.uvCorners);
       const material=new THREE.MeshStandardMaterial({color:'#b8bca7',roughness:1,side:THREE.DoubleSide}),mesh=new THREE.Mesh(geometry,material);mesh.position.set(cell.center.x,0,cell.center.z);mesh.receiveShadow=true;this.configure(mesh);mesh.userData.worldCell=cell.id;
-      const tile:Tile={cell,mesh,heights};mesh.visible=false;this.tiles.set(cell.id,tile);this.root.add(mesh);this.wake();
-      try{
-        const texture=await landscapeTexture(`${import.meta.env.BASE_URL}data/world/${cell.image}`,signal);
-        if(this.disposed||abort.signal.aborted||this.tiles.get(cell.id)!==tile){releaseTexture(texture);return;}
-        tile.texture=texture;material.map=texture;material.color.set('#ffffff');material.needsUpdate=true;mesh.visible=true;
-      }catch{if(!abort.signal.aborted)this.failed.add('image-'+cell.id);}
-    }catch{if(!abort.signal.aborted)this.failed.add(cell.id);}
+      const tile:Tile={cell,mesh,heights};this.tiles.set(cell.id,tile);this.root.add(mesh);this.failures.delete(key);
+    }catch{if(!this.disposed&&!abort.signal.aborted&&this.wanted.has(cell.id))this.failed(key);}
     finally{if(this.pending.get(cell.id)===abort)this.pending.delete(cell.id);if(!this.disposed)this.wake();}
+  }
+  private async loadImage(tile:Tile){
+    const abort=new AbortController(),key='image:'+tile.cell.id,retry=this.attempt(key);tile.imagePending=abort;
+    try{
+      const texture=await landscapeTexture(`${import.meta.env.BASE_URL}data/world/${tile.cell.image}`,AbortSignal.any([abort.signal,AbortSignal.timeout(25000)]),retry);
+      if(this.disposed||abort.signal.aborted||this.tiles.get(tile.cell.id)!==tile){releaseTexture(texture);return;}
+      tile.texture=texture;const material=tile.mesh.material as THREE.MeshStandardMaterial;material.map=texture;material.color.set('#ffffff');material.needsUpdate=true;this.failures.delete(key);
+    }catch{if(!this.disposed&&!abort.signal.aborted&&this.tiles.get(tile.cell.id)===tile)this.failed(key);}
+    finally{if(tile.imagePending===abort)tile.imagePending=undefined;if(!this.disposed)this.wake();}
   }
   private sample(tile:Tile,x:number,z:number){
     const{size,tileSizeM}=this.manifest!,half=tileSizeM/2,col=THREE.MathUtils.clamp((x+half)/tileSizeM*(size-1),0,size-1),row=THREE.MathUtils.clamp((z+half)/tileSizeM*(size-1),0,size-1),c=Math.min(size-2,Math.floor(col)),r=Math.min(size-2,Math.floor(row)),a=col-c,b=row-r,h=tile.heights;
     const nw=h[r*size+c],ne=h[r*size+c+1],sw=h[(r+1)*size+c],se=h[(r+1)*size+c+1];return a+b<=1?nw+a*(ne-nw)+b*(sw-nw):se+(1-a)*(sw-se)+(1-b)*(ne-se);
   }
   private async loadContext(tile:Tile){
-    const abort=new AbortController();tile.contextPending=abort;
+    const abort=new AbortController(),key='context:'+tile.cell.id,retry=this.attempt(key);tile.contextPending=abort;
     try{
-      const r=await fetch(`${import.meta.env.BASE_URL}data/world/${tile.cell.context}`,{signal:abort.signal});if(!r.ok)throw new Error('Missing context');const data:SurfaceData=await r.json();
+      const r=await fetch(`${import.meta.env.BASE_URL}data/world/${tile.cell.context}`,{signal:AbortSignal.any([abort.signal,AbortSignal.timeout(25000)]),cache:retry?'reload':'default'});if(!r.ok)throw new Error('Missing context');const data:SurfaceData=await r.json();
       // Yield before CPU geometry work so loading feedback can paint.
       await new Promise(resolve=>setTimeout(resolve,16));if(this.disposed||abort.signal.aborted||this.tiles.get(tile.cell.id)!==tile)return;
       const detailAt={x:(this.lastCamera.x-tile.cell.center.x)*1000,z:(this.lastCamera.z-tile.cell.center.z)*1000};
       const model=new SurfaceModel(data,new Uint16Array(),{terrain:false,elevation:(x,z)=>this.sample(tile,x,z)-data.baseElevation,detailAt});
       model.root.scale.setScalar(.001);model.root.position.set(tile.cell.center.x,data.baseElevation/1000,tile.cell.center.z);model.root.traverse(o=>{o.userData.area=tile.cell.id;if(o instanceof THREE.Mesh){o.castShadow=!o.userData.distantTrees;o.receiveShadow=true;}});
-      tile.model=model;this.root.add(model.root);this.onFeatures();
-    }catch{if(!abort.signal.aborted)this.failed.add('context-'+tile.cell.id);}
-    finally{tile.contextPending=undefined;if(!this.disposed)this.wake();}
+      model.root.visible=!this.underground;tile.model=model;this.root.add(model.root);this.failures.delete(key);this.onFeatures();
+    }catch{if(!this.disposed&&!abort.signal.aborted&&this.tiles.get(tile.cell.id)===tile)this.failed(key);}
+    finally{if(tile.contextPending===abort)tile.contextPending=undefined;if(!this.disposed)this.wake();}
   }
   elevation(p:Point){const tile=[...this.tiles.values()].find(t=>Math.abs(p.x-t.cell.center.x)<2&&Math.abs(p.z-t.cell.center.z)<2);return tile?this.sample(tile,(p.x-tile.cell.center.x)*1000,(p.z-tile.cell.center.z)*1000)/1000:this.ground(p);}
   features(query=''):Feature[]{
@@ -130,10 +155,10 @@ export class WorldTiles {
   get contextCount(){return[...this.tiles.values()].filter(t=>t.model).length;}
   get buildingCount(){return[...this.tiles.values()].reduce((sum,t)=>sum+(t.model?.data.buildings.length||0),0);}
   get treeCount(){return[...this.tiles.values()].reduce((sum,t)=>sum+(t.model?.treeCount||0),0);}
-  get settled(){return !!this.manifest&&!!this.wanted.size&&!this.pending.size&&[...this.wanted].every(id=>this.failed.has(id)||!!this.tiles.get(id)?.model||this.failed.has('context-'+id)||this.failed.has('image-'+id));}
-  setUnderground(inside:boolean){for(const tile of this.tiles.values())if(tile.model)tile.model.root.visible=!inside;}
-  retry(){this.failed.clear();for(const[id,tile]of this.tiles)if(!tile.texture){this.remove(tile);this.tiles.delete(id);}if(!this.manifest)void this.loadManifest();this.wake();}
+  get settled(){return !!this.manifest&&!!this.wanted.size&&!this.pending.size&&!this.failures.size&&[...this.wanted].every(id=>!!this.tiles.get(id)?.model&&!!this.tiles.get(id)?.texture);}
+  setUnderground(inside:boolean){this.underground=inside;for(const tile of this.tiles.values())if(tile.model)tile.model.root.visible=!inside;}
+  retry(){for(const failure of this.failures.values()){failure.at=0;failure.attempt=0;}clearTimeout(this.retryTimer);this.retryAt=Infinity;this.wake();}
   private status(text:string){if(text!==this.statusText){this.statusText=text;this.onStatus(text);}}
-  private remove(tile:Tile){tile.contextPending?.abort();this.root.remove(tile.mesh);disposeObject(tile.mesh);releaseTexture(tile.texture);if(tile.model){this.root.remove(tile.model.root);tile.model.dispose();}this.onFeatures();}
-  dispose(){this.disposed=true;this.abort.abort();this.pending.forEach(p=>p.abort());this.tiles.forEach(t=>this.remove(t));this.tiles.clear();this.root.clear();}
+  private remove(tile:Tile){tile.contextPending?.abort();tile.imagePending?.abort();this.root.remove(tile.mesh);disposeObject(tile.mesh);releaseTexture(tile.texture);if(tile.model){this.root.remove(tile.model.root);tile.model.dispose();}this.onFeatures();}
+  dispose(){this.disposed=true;clearTimeout(this.retryTimer);this.abort.abort();this.pending.forEach(p=>p.abort());this.tiles.forEach(t=>this.remove(t));this.tiles.clear();this.root.clear();}
 }

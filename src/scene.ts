@@ -40,7 +40,7 @@ export class AtlasScene {
 
   constructor(private host:HTMLElement,private meta:TerrainMeta,private heights:Uint16Array,private route:RouteData,state:AppState,private callbacks:Callbacks){
     this.state={...state};this.network=new NetworkLayout(route);this.networkModel=new NetworkModel(this.network);this.scene.add(this.networkModel.root);this.reveal=new TunnelReveal(route,this.network);this.renderer=new THREE.WebGLRenderer({antialias:true,alpha:true,powerPreference:'high-performance'});
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio,1.6));this.renderer.setClearColor(0x000000,0);
+    this.renderer.setClearColor(0x000000,0);
     this.renderer.outputColorSpace=THREE.SRGBColorSpace;this.renderer.toneMapping=THREE.ACESFilmicToneMapping;this.renderer.toneMappingExposure=1.05;
     this.renderer.shadowMap.enabled=true;this.renderer.shadowMap.type=THREE.PCFSoftShadowMap;this.renderer.shadowMap.autoUpdate=false;
     this.scene.background=new THREE.Color('#a9bdc6');this.scene.fog=new THREE.FogExp2('#a9bdc6',.055);this.scene.add(this.atmosphere.root);
@@ -50,7 +50,7 @@ export class AtlasScene {
     void fetch(`${import.meta.env.BASE_URL}data/world/tunnel-mask.bin`,{cache:'no-cache',signal:this.events.signal}).then(async r=>{if(!r.ok)return;const data=new Uint8Array(await r.arrayBuffer());if(this.disposed||data.length!==512*1024)return;const texture=new THREE.DataTexture(data,512,1024,THREE.RedFormat);texture.minFilter=THREE.LinearFilter;texture.magFilter=THREE.LinearFilter;texture.needsUpdate=true;this.terrainUniforms.corridorMask.value.dispose();this.terrainUniforms.corridorMask.value=texture;this.requestRender();}).catch(()=>{});
     this.renderer.info.autoReset=false;this.raycaster.layers.enable(1);
     const canvas=this.renderer.domElement;canvas.tabIndex=0;
-    canvas.setAttribute('aria-label','Open world. Drag to look, W A S D to fly in the direction you face, Q and E descend and ascend, Shift boosts. F captures the mouse; Escape releases it. Wheel moves forward and backward.');
+    canvas.setAttribute('aria-label','Open world. Drag to look, W A S D to fly in the direction you face, Q and E descend and ascend, Shift boosts four times, C slows for precise inspection. F captures the mouse; Escape releases it. Wheel moves forward and backward.');
     host.prepend(canvas);
     this.scene.traverse(o=>{if(o instanceof THREE.Light)o.layers.enable(1);});
     this.underground=new Underground(route,this.network);this.scene.add(this.underground.root);
@@ -136,6 +136,8 @@ export class AtlasScene {
   update(state:AppState){this.state={...state};this.terrainUniforms.terrainVisibility.value=state.terrainOpacity/100;this.requestRender();}
   private resize(){
     const w=this.host.clientWidth,h=this.host.clientHeight;if(!w||!h)return;
+    // Keep 4K/Retina fill-rate affordable; HTML controls retain native-resolution text.
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio,1.6,Math.sqrt(3000000/(w*h))));
     this.renderer.setSize(w,h);const camera=this.navigation.camera;camera.aspect=w/h;
     this.renderer.getDrawingBufferSize(this.revealResolution.value);
     const panelHeight=document.querySelector('#flight-panel')?.getBoundingClientRect().height||100;

@@ -29,6 +29,22 @@ test('pointer lock captures mouse look and Escape releases it',async({page})=>{
   await page.keyboard.press('Escape');await expect.poll(()=>page.evaluate(()=>document.pointerLockElement===null)).toBe(true);await expect(page.locator('#hud-speed')).toHaveText('0');
 });
 
+test('default cruise crosses kilometres, Shift boosts, and C still permits close inspection',async({page})=>{
+  test.setTimeout(90000);await page.emulateMedia({reducedMotion:'reduce'});
+  await page.goto('./#camera=-10,2,-10,-10,2,-11&speed=0.6');await expect(page.locator('#stage')).toHaveAttribute('data-ready','true');await expect(page.locator('#stage')).toHaveAttribute('data-streaming','false',{timeout:60000});
+  const fly=async(keys:string[],ms:number)=>{
+    await page.locator('canvas').focus();const start=await pose(page);
+    for(const key of keys)await page.keyboard.down(key);await page.waitForTimeout(ms);
+    for(const key of [...keys].reverse())await page.keyboard.up(key);await page.keyboard.press('Escape');
+    await expect(page.locator('#hud-speed')).toHaveText('0');const end=await pose(page);
+    return Math.hypot(...end.slice(0,3).map((v,i)=>v-start[i]));
+  };
+  expect(await fly(['w'],2500)).toBeGreaterThan(1);
+  expect(await fly(['Shift','w'],2500)).toBeGreaterThan(3);
+  const precise=await fly(['c','e'],1500);expect(precise).toBeGreaterThan(.001);expect(precise).toBeLessThan(.05);
+  const end=await pose(page);await page.waitForTimeout(1000);expect(await pose(page)).toEqual(end);
+});
+
 test('flies continuously along the route, reverses, pauses and keeps endpoints synchronized',async({page})=>{
   await ready(page);await page.click('#flight-start');await expect(page.locator('#hud-place')).toHaveText('Innsbruck');await page.click('#flight-play');await expect(page.locator('#stage')).toHaveAttribute('data-playing','true');const at=Number(await page.locator('#stage').getAttribute('data-progress'));
   await expect.poll(async()=>Number(await page.locator('#stage').getAttribute('data-progress')),{timeout:20000}).toBeGreaterThan(at+.001);
@@ -110,6 +126,24 @@ test('ground visibility and a selected close-up survive sharing and reload, paus
 test('a missing streamed tile can be retried while the regional world stays navigable',async({page})=>{
   await page.route('**/data/world/4-9.bin',r=>r.fulfill({status:503,body:'Unavailable'}));await ready(page);await expect(page.locator('#flight-detail-status')).toContainText('unavailable',{timeout:30000});await page.click('#approach-tunnel');await expect(page.locator('#stage')).toHaveAttribute('data-sections','3');
   await page.unroute('**/data/world/4-9.bin');await panel(page);await page.locator('.nearby-features summary').click();await page.click('#retry-details');await expect(page.locator('#flight-detail-status')).not.toContainText('unavailable',{timeout:30000});
+});
+
+test('Fortezza scenery survives an image failure and all failed squares recover automatically',async({page})=>{
+  test.setTimeout(120000);await page.emulateMedia({reducedMotion:'reduce'});let images=0,contexts=0,heights=0,allowImage=false;
+  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.route('**/data/world/6-15.jpg',r=>{images++;return allowImage?r.continue():r.fulfill({status:503,body:'Temporary image outage'});});
+  await page.route('**/data/world/5-14.json',r=>++contexts===1?r.fulfill({status:503,body:'Temporary scenery outage'}):r.continue());
+  await page.route('**/data/world/6-14.bin',r=>++heights===1?r.fulfill({status:503,body:'Temporary elevation outage'}):r.continue());
+  await page.goto('./#place=fortezza&at=1&camera=9.160764,2.162413,26.586252,8.476216,1.156248,25.006908&speed=0.6');
+  await expect(page.locator('#stage')).toHaveAttribute('data-ready','true');
+  await expect(page.locator('#stage')).toHaveAttribute('data-areas',/6-15/,{timeout:45000});
+  expect(images).toBeGreaterThan(0);expect(Number(await page.locator('#stage').getAttribute('data-trees'))).toBeGreaterThan(10000);
+  await expect(page.locator('#flight-detail-status')).toContainText('retrying automatically');
+  // No map interaction or manual Retry: a stationary camera must wake up and recover.
+  allowImage=true;await expect(page.locator('#stage')).toHaveAttribute('data-streaming','false',{timeout:75000});
+  const cells=(await page.locator('#stage').getAttribute('data-areas'))!.split(',');for(const id of ['6-15','5-14','6-14'])expect(cells).toContain(id);
+  expect(images).toBeGreaterThan(1);expect(contexts).toBe(2);expect(heights).toBe(2);expect(cells.length).toBeLessThanOrEqual(16);expect(errors).toEqual([]);
+  await expect(page.locator('#flight-detail-status')).not.toContainText('unavailable');
 });
 
 test('stale requests cannot replace scenery after crossing the map',async({page})=>{

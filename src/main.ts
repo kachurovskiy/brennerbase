@@ -133,8 +133,8 @@ function setupEvents(){
   $('#navigation-settings').addEventListener('click',()=>{const expanded=$('#navigation-settings').getAttribute('aria-expanded')!=='true';$('#navigation-settings').setAttribute('aria-expanded',String(expanded));$('#navigation-settings').textContent=expanded?'Done':'Settings';$('#flight-panel').classList.toggle('expanded',expanded);});
   $('#selection-peek').addEventListener('click',()=>{setPanel(true);$('.world-inspector').scrollIntoView({block:'start',behavior:'instant'});$<HTMLSelectElement>('#component-select').focus({preventScroll:true});});
   document.querySelectorAll<HTMLButtonElement>('[data-flight-key]').forEach(button=>{
-    button.addEventListener('pointerdown',e=>{e.preventDefault();button.setPointerCapture(e.pointerId);scene?.navigation.hold(button.dataset.flightKey!,true);});
-    for(const name of ['pointerup','pointercancel','lostpointercapture'])button.addEventListener(name,()=>scene?.navigation.hold(button.dataset.flightKey!,false));
+    button.addEventListener('pointerdown',e=>{e.preventDefault();button.setPointerCapture(e.pointerId);scene?.navigation.hold(button.dataset.flightKey!,true,performance.now());});
+    for(const name of ['pointerup','pointercancel','lostpointercapture'])button.addEventListener(name,()=>scene?.navigation.hold(button.dataset.flightKey!,false,performance.now()));
   });
   window.addEventListener('hashchange',()=>{scene?.navigation.pause();clearInspection(false);restore();});
 }

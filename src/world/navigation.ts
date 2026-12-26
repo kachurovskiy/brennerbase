@@ -38,13 +38,13 @@ export class Navigation {
     canvas.addEventListener('wheel',e=>{e.preventDefault();this.scroll(e.deltaY,e.deltaMode);},{...options,passive:false});
     canvas.addEventListener('keydown',e=>{
       if(e.ctrlKey||e.metaKey||e.altKey)return;
-      if(['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','KeyJ','KeyL','KeyI','KeyK','KeyC','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight'].includes(e.code)){e.preventDefault();this.hold(e.code,true);}
+      if(['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','KeyJ','KeyL','KeyI','KeyK','KeyC','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight'].includes(e.code)){e.preventDefault();this.hold(e.code,true,performance.now());}
       else if(e.code==='Space'){e.preventDefault();if(!e.repeat)this.toggleFollow();}
       else if(e.code==='Home'||e.code==='End'){e.preventDefault();this.seek(e.code==='Home'?0:1);}
       else if(e.code==='KeyF'&&!e.repeat)void this.capturePointer();
     },options);
-    window.addEventListener('keydown',e=>{if(e.code==='Escape'){this.releasePointer();this.pause();this.keys.clear();this.transition=undefined;this.velocity.set(0,0,0);this.wheelRemaining=0;}},options);
-    window.addEventListener('keyup',e=>this.hold(e.code,false),options);
+    window.addEventListener('keydown',e=>{if(e.code==='Escape'){if(this.lastTime)this.update(performance.now());this.releasePointer();this.pause();this.keys.clear();this.transition=undefined;this.velocity.set(0,0,0);this.wheelRemaining=0;}},options);
+    window.addEventListener('keyup',e=>this.hold(e.code,false,performance.now()),options);
     const clear=()=>{this.keys.clear();this.drag=undefined;this.velocity.set(0,0,0);this.wheelRemaining=0;this.lastTime=0;};
     window.addEventListener('blur',()=>{clear();this.pause();},options);
     canvas.addEventListener('blur',()=>{if(!this.locked)clear();},options);
@@ -66,7 +66,14 @@ export class Navigation {
     s.theta+=yaw;s.phi=THREE.MathUtils.clamp(s.phi+pitch,.02,Math.PI-.02);
     this.controls.target.copy(this.camera.position).add(new THREE.Vector3().setFromSpherical(s));this.controls.update();this.wake();
   }
-  hold(code:string,down:boolean){if(down){this.pause();this.routeStop=false;this.transition=undefined;this.wheelRemaining=0;this.keys.add(code);}else this.keys.delete(code);this.wake();}
+  hold(code:string,down:boolean,time?:number){
+    if(!down&&!this.keys.has(code))return;
+    // Integrate the previous input up to the event, even if a GPU frame is late.
+    // Otherwise a key released between frames loses the entire held interval.
+    if(time!==undefined&&this.lastTime&&time>this.lastTime)this.update(time);
+    if(down){this.pause();this.routeStop=false;this.transition=undefined;this.wheelRemaining=0;this.keys.add(code);}else this.keys.delete(code);
+    if(time!==undefined)this.lastTime=time;this.wake();
+  }
   pause(){if(this.playing)this.lastTime=0;this.playing=false;this.wake();}
   frame(target:THREE.Vector3,range:number,animate=true){
     this.pause();this.routeStop=false;this.keys.clear();this.velocity.set(0,0,0);this.wheelRemaining=0;
@@ -119,7 +126,10 @@ export class Navigation {
   }
   update(time:number){
     if(document.querySelector('dialog[open]')){this.playing=false;this.keys.clear();this.velocity.set(0,0,0);this.wheelRemaining=0;this.lastTime=0;return false;}
-    const elapsed=this.lastTime?Math.max(0,(time-this.lastTime)/1000):0,dt=Math.min(.25,elapsed);this.lastTime=time;
+    // Account for dropped frames: a heavy landscape frame must not slow the bird's clock.
+    // Blur/hidden/dialog handlers reset the clock; only a foreground stall >2s is capped.
+    // rAF's timestamp can precede an input event handled earlier in the same frame.
+    const now=Math.max(time,this.lastTime),elapsed=this.lastTime?(now-this.lastTime)/1000:0,dt=Math.min(2,elapsed);this.lastTime=now;
     let active=false;
     if(this.transition){
       const t=this.transition;t.elapsed+=Math.min(.5,elapsed);const fraction=Math.min(1,t.elapsed/.9),ease=1-(1-fraction)**3;
@@ -143,9 +153,11 @@ export class Navigation {
       const move=forward.multiplyScalar(pressed('KeyW','ArrowUp')-pressed('KeyS','ArrowDown')).addScaledVector(right,pressed('KeyD','ArrowRight')-pressed('KeyA','ArrowLeft'));
       move.y+=pressed('KeyE')-pressed('KeyQ');if(move.lengthSq()>1)move.normalize();
       const bore=Math.min(this.alignment.boreDistance(this.camera.position),this.extraBoreDistance(this.camera.position)),clearance=Math.abs(this.camera.position.y-this.ground(this.camera.position));
-      const base=bore<.015?THREE.MathUtils.lerp(.008,.06,THREE.MathUtils.smoothstep(bore,.004,.015)):THREE.MathUtils.clamp(.06+clearance*.18,.06,.36);
-      const cruise=base*(this.speed/.6)*(pressed('ShiftLeft','ShiftRight')?4:1)*(pressed('KeyC')?.15:1);
-      move.multiplyScalar(cruise);const rate=move.lengthSq()?6:10,decay=Math.exp(-rate*dt);
+      const base=bore<.015?THREE.MathUtils.lerp(.04,.6,THREE.MathUtils.smoothstep(bore,.004,.015)):THREE.MathUtils.clamp(.6+clearance*.3,.6,1.2);
+      // Cruise is fast even skimming the ground. Precision is an explicit hold control,
+      // independent of cruise/boost, so inspecting a pipe still works at walking speed.
+      const cruise=(pressed('KeyC')?(bore<.015?.0012:.008):base*(pressed('ShiftLeft','ShiftRight')?4:1))*(this.speed/.6);
+      move.multiplyScalar(cruise);const rate=move.lengthSq()?9:16,decay=Math.exp(-rate*dt);
       // Analytic integration keeps acceleration and distance consistent at different frame rates.
       const step=move.clone().multiplyScalar(dt).addScaledVector(this.velocity.clone().sub(move),(1-decay)/rate);
       this.velocity.lerp(move,1-decay);
@@ -165,7 +177,8 @@ export class Navigation {
     const changed=this.controls.update();if(!this.playing&&!this.transition&&!this.routeStop)this.progress=this.path.nearest(this.camera.position);
     const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches,bankTarget=reduced?0:((this.keys.has('KeyA')?1:0)-(this.keys.has('KeyD')?1:0))*.06;
     this.bank=THREE.MathUtils.lerp(this.bank,bankTarget,1-Math.exp(-6*dt));this.camera.rotateZ(this.bank);
-    const fov=reduced?68:this.keys.has('ShiftLeft')||this.keys.has('ShiftRight')?76:68;
+    const boosting=!this.keys.has('KeyC')&&(this.keys.has('ShiftLeft')||this.keys.has('ShiftRight'))&&this.velocity.lengthSq()>.0001;
+    const fov=reduced?68:boosting?80:68;
     if(Math.abs(this.camera.fov-fov)>.02){this.camera.fov=THREE.MathUtils.lerp(this.camera.fov,fov,1-Math.exp(-5*dt));this.camera.updateProjectionMatrix();active=true;}
     if(!active&&!changed)this.lastTime=0;
     return active||changed;

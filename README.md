@@ -34,8 +34,8 @@ The development address is normally **http://127.0.0.1:5173/**. `npm run build` 
 | W / S or up / down arrows | Fly forward / backward, following camera pitch |
 | A / D or left / right arrows | Strafe sideways |
 | Q / E | Descend / ascend |
-| Shift | Boost speed |
-| C | Slow movement for close inspection |
+| Shift | 4× speed boost with a wider field of view |
+| C | Precision movement, overriding boost |
 | J L I K | Turn using the keyboard |
 | Wheel / zoom buttons | Smooth forward/backward movement with bounded steps |
 | Middle drag | Translate sideways and vertically |
@@ -44,7 +44,7 @@ The development address is normally **http://127.0.0.1:5173/**. `npm run build` 
 | Home / End | Visit the Innsbruck / Fortezza endpoint |
 | Escape | Release the mouse and stop movement; close an open panel or dialog |
 
-Click the landscape to focus keyboard controls. Look up and press W to climb; look down to dive. Releasing movement keys brakes smoothly. Flight stays fast near the ground, slows inside tubes, and supports precise movement while holding C. **Settings** adjusts speed further. Focus loss, hidden tabs and information dialogs stop movement. There are no collisions, so you can pass through the ground. On a phone, drag to steer and hold the directional buttons to move.
+Click the landscape to focus keyboard controls. Look up and press W to climb; look down to dive. At the default 1× setting, outdoor cruise is **600–1,200 m/s**, including near the ground; **Shift boosts to 2,400–4,800 m/s**. Acceleration is quick and releasing movement keys brakes smoothly. Inside a tube cruise slows to 40 m/s. Hold **C** for inspection at 8 m/s outdoors or 1.2 m/s near a bore. **Settings** scales these speeds. Flight uses elapsed time even during dropped frames; focus loss, hidden tabs and information dialogs stop movement. Boost widens the view unless reduced motion is enabled. There are no collisions, so you can pass through the ground. On a phone, drag to steer and hold the directional buttons to move.
 
 **Map & inspect** opens place shortcuts, 15 illustrative engineering systems, and a search of nearby buildings and trees by name or OSM ID. A selected feature is highlighted; its name opens the explanation and provenance. **Tunnel** approaches the nearest alignment, while **Fly inside a main tube** enters its complete interior with the same camera. Roofs cut away outside and close around you inside.
 
@@ -55,8 +55,10 @@ The terrain becomes translucent along the corridor and along the viewing directi
 - 162 terrain/imagery cells cover 36 × 72 km. Native-source terrain streams around the camera, with a regional mesh behind it. The outer 150 m of each local cell blends to that common mesh; shared boundary samples remain present at every terrain detail level.
 - The corridor database contains 75,780 building footprints and 17,299 individually mapped tree records, plus roads, railway, waterways and woodland. Forest polygons also generate illustrative trees. Mapped scenery extends through the corridor, with incomplete coverage on the outer mountain tiles.
 - At most 16 terrain cells, 16 scenery cells and three detailed underground sections are retained. Stale requests are aborted and disposed assets release their geometry, materials and image textures.
+- Terrain, imagery and scenery load independently: a missing satellite image no longer leaves a square without trees and houses. Failed requests retry automatically after 2, 4, 8 seconds and so on, up to 60 seconds between retries. Reconnecting retries immediately; manual retry remains available in the map. A temporary imagery failure shows untextured local terrain with scenery until the image recovers.
 - Terrain triangle density changes with distance. Nearby facade instances refresh as you fly; repeated vegetation and fittings use instancing. Small underground fittings resolve near the camera. Rendering works on demand and pauses in hidden tabs.
 - Satellite textures, atmospheric sky, fog, nearby shadows and tunnel lighting provide context. This is a public-data reconstruction with procedural buildings and equipment, not photogrammetric game assets.
+- The 3D drawing buffer is capped at three million pixels on large/Retina displays to limit GPU load; HTML labels and controls stay at the screen’s native resolution.
 
 ## Data and accuracy
 

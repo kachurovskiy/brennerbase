@@ -33,7 +33,7 @@ describe('one continuous camera',()=>{
   it('allows underground movement, normalizes diagonals and clears held inputs on blur',()=>{
     const nav=create();nav.restore([0,.79,0,0,.79,.02]);nav.hold('KeyW',true);nav.hold('KeyD',true);let time=1000;nav.update(time);const start=nav.camera.position.clone();
     for(let i=0;i<20;i++)nav.update(time+=50);
-    expect(nav.camera.position.distanceTo(start)).toBeGreaterThan(.04);expect(nav.camera.position.distanceTo(start)).toBeLessThan(.36);
+    expect(nav.camera.position.distanceTo(start)).toBeGreaterThan(.5);expect(nav.camera.position.distanceTo(start)).toBeLessThan(1.2);
     nav.hold('KeyW',false);nav.hold('KeyD',false);nav.hold('KeyQ',true);nav.update(time+=50);expect(nav.camera.position.y).toBeLessThan(.79);
     window.dispatchEvent(new Event('blur'));const end=nav.camera.position.clone();nav.update(time+=5000);nav.update(time+=50);expect(nav.camera.position.equals(end)).toBe(true);nav.dispose();
   });
@@ -60,14 +60,36 @@ describe('one continuous camera',()=>{
     expect(fast).toBeGreaterThan(5);expect(nav.snapshot().velocity).toBe(0);const stopped=nav.camera.position.clone();nav.update(time+=50);expect(nav.camera.position.equals(stopped)).toBe(true);nav.dispose();
   });
   it('maintains useful ground-level speed after close inspection and across frame rates',()=>{
-    const fly=(frameMs:number,diagonal=false,precision=false)=>{
+    const fly=(frameMs:number,diagonal=false,precision=false,boost=false)=>{
       const nav=new Navigation({addEventListener(){}} as unknown as HTMLCanvasElement,route,meta,()=>.6,()=>{});
-      nav.restore([-10,.605,-10,-10,.605,-10.01]);nav.hold('KeyW',true);if(diagonal)nav.hold('KeyD',true);if(precision)nav.hold('KeyC',true);
+      nav.restore([-10,.605,-10,-10,.605,-10.01]);nav.hold('KeyW',true);if(diagonal)nav.hold('KeyD',true);if(precision)nav.hold('KeyC',true);if(boost)nav.hold('ShiftLeft',true);
       const start=nav.camera.position.clone();nav.update(1000);for(let t=frameMs;t<=2000;t+=frameMs)nav.update(1000+t);
       const distance=start.distanceTo(nav.camera.position);nav.dispose();return distance;
     };
-    const fast=fly(20);expect(fast).toBeGreaterThan(.1);expect(fast).toBeLessThan(.15);
-    expect(fly(200)).toBeCloseTo(fast,8);expect(fly(20,true)).toBeCloseTo(fast,8);expect(fly(20,false,true)).toBeCloseTo(fast*.15,8);
+    const fast=fly(20);expect(fast).toBeGreaterThan(1.1);expect(fast).toBeLessThan(1.2);
+    for(const frame of [200,500,1000])expect(fly(frame)).toBeCloseTo(fast,8);
+    expect(fly(20,true)).toBeCloseTo(fast,8);expect(fly(20,false,false,true)).toBeCloseTo(fast*4,8);
+    expect(fly(20,false,true)).toBeGreaterThan(.014);expect(fly(20,false,true)).toBeLessThan(.016);
+    expect(fly(20,false,true,true)).toBeCloseTo(fly(20,false,true),8);
+  });
+  it('keeps precise tube inspection available and never catches up after hiding the tab',()=>{
+    const nav=create(),alignment=new TunnelAlignment(route),p=alignment.point(alignment.west.length*.55,-35);
+    nav.restore([...p.toArray(),...p.clone().add(new THREE.Vector3(0,0,.01)).toArray()]);nav.hold('KeyE',true);nav.hold('KeyC',true);nav.update(1000);nav.update(2000);
+    expect(nav.camera.position.distanceTo(p)).toBeGreaterThan(.001);expect(nav.camera.position.distanceTo(p)).toBeLessThan(.0012);
+    Object.defineProperty(document,'hidden',{value:true});document.dispatchEvent(new Event('visibilitychange'));const end=nav.camera.position.clone();nav.update(65000);nav.update(66000);expect(nav.camera.position.equals(end)).toBe(true);nav.dispose();
+  });
+  it('counts movement held entirely between two delayed render frames',()=>{
+    const nav=new Navigation({addEventListener(){}} as unknown as HTMLCanvasElement,route,meta,()=>.6,()=>{});
+    nav.restore([-10,.605,-10,-10,.605,-11]);nav.hold('KeyW',true,1000);nav.hold('KeyW',false,2500);
+    expect(nav.camera.position.z).toBeLessThan(-10.8);expect(nav.camera.position.z).toBeGreaterThan(-10.9);
+    const released=nav.camera.position.clone();nav.update(2400);expect(nav.camera.position.equals(released)).toBe(true);
+    nav.update(2600);nav.update(3600);const stopped=nav.camera.position.clone();nav.update(4600);expect(nav.camera.position.distanceTo(stopped)).toBeLessThan(.000001);nav.dispose();
+  });
+  it('widens the view during boost, restores it during precision, and respects reduced motion',()=>{
+    vi.stubGlobal('matchMedia',()=>({matches:false}));const nav=create();nav.restore([-10,3,-10,-10,3,-11]);nav.hold('KeyW',true);nav.hold('ShiftLeft',true);nav.update(1000);
+    for(let time=1020;time<=2000;time+=20)nav.update(time);expect(nav.camera.fov).toBeGreaterThan(79);
+    nav.hold('KeyC',true);for(let time=2020;time<=3000;time+=20)nav.update(time);expect(nav.camera.fov).toBeLessThan(69);
+    vi.stubGlobal('matchMedia',()=>({matches:true}));nav.hold('KeyC',false);for(let time=3020;time<=4000;time+=20)nav.update(time);expect(nav.camera.fov).toBeCloseTo(68,1);nav.dispose();
   });
   it('dollies gently for wheel, trackpad and line input without changing heading or amplifying a distant pivot',()=>{
     const wheel=(delta:number,mode:number,targetDistance:number)=>{

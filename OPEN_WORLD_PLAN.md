@@ -52,3 +52,13 @@ The remaining fidelity work is data dependent: authorized tunnel BIM and surveye
 - [x] Add named network selection, interior entry, minimap routes, labels, inspection and shared-view restoration.
 
 Exact vertical profiles, cavern engineering, temporary workings and a complete equipment inventory still require authorized engineering data. The public model distinguishes mapped plan alignments from illustrative geometry; it does not claim complete BIM coverage.
+
+## Flight and streaming repair — 0.6.1
+
+- [x] Raise default outdoor flight to 600–1,200 m/s, with 4× boost, faster acceleration/braking and explicit precision movement.
+- [x] Preserve elapsed flight time across slow frames and key releases between frames; retain pause-on-blur, hidden-tab and dialog behavior.
+- [x] Separate imagery from scenery loading so an image failure cannot suppress a cell’s trees and buildings.
+- [x] Retry failed terrain, imagery, scenery and manifest requests automatically with bounded backoff, reconnect recovery and stale-request cancellation.
+- [x] Keep the 3D drawing buffer within three million pixels on large displays while retaining native-resolution HTML controls.
+
+Regression coverage includes one-frame-per-second movement, between-frame key presses, boost/precision behavior, idle retries and simulated failures at the reported Fortezza camera position. See [RELEASE.md](RELEASE.md) for completed browser checks and delivery verification.
