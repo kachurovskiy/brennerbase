@@ -1,7 +1,7 @@
 {
   "name": "brenner-atlas",
   "private": true,
-  "version": "0.5.1",
+  "version": "0.6.0",
   "type": "module",
   "scripts": {
     "start": "node scripts/start-local.mjs",
@@ -12,8 +12,9 @@
     "data:prepare": "npm run data:terrain && npm run data:route && npm run data:context && node scripts/prepare-poster.mjs && npm run data:world",
     "data:terrain": "node scripts/prepare-data.mjs",
     "data:route": "node scripts/prepare-route.mjs && node scripts/prepare-mapped-route.mjs",
+    "data:network": "node scripts/fetch-network.mjs && node scripts/prepare-network.mjs && node scripts/prepare-reveal.mjs",
     "data:context": "node scripts/prepare-context.mjs",
-    "data:world": "node scripts/prepare-world.mjs && node scripts/prepare-reveal.mjs",
+    "data:world": "node scripts/prepare-world.mjs && npm run data:network",
     "test": "vitest run",
     "test:browser": "node scripts/run-browser-tests.mjs"
   },

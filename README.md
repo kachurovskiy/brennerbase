@@ -6,6 +6,10 @@ Fly through the Brenner corridor in a static TypeScript/HTML app built with Thre
 
 See the [implementation plan](OPEN_WORLD_PLAN.md), [release verification](RELEASE.md), and [dataset notices](public/data/NOTICE.md).
 
+Open **Map & inspect → Underground network** to approach the four main access tunnels, the northern bypass/rescue connections, or an emergency stop at Innsbruck, St. Jodok or Trens. **Fly inside selected route** puts the same free-flight camera inside the selected gallery. The network remains visible through the terrain and appears on the minimap; it is not a separate mode. Source alignments are mapped, while heights, terminal links and technical interiors are illustrative.
+
+To rebuild the lateral dataset after preparing the main route and world cells, run `npm run data:network`, then `npm run build`. The download is cached in `data/raw/osm-access.json`; named source ways and provenance are retained in the served dataset. `npm run data:world` also rebuilds this network and the transparency mask.
+
 ## Run locally
 
 On Windows, double-click **Start Brenner Atlas.cmd**, or run `npm start`. Open **http://127.0.0.1:4173/brennerbase/** and keep the launcher running. This serves the included production build only on your computer.
@@ -61,6 +65,7 @@ The terrain becomes translucent along the corridor and along the viewing directi
 | Terrain | Copernicus GLO-30, AWS 2021 release, N46/E011 and N47/E011 | Approximately 30 m source data; 31.25 m cell grid, whole-metre EGM2008 heights. Regional fallback about 182 m. Surface model, not bare-earth survey. |
 | Landscape imagery | EOxCloudless 2016, CC BY 4.0 | Modified Sentinel imagery from 2016/2017. Historical landscape, not current construction or individual facades. |
 | Main tubes | Connected OpenStreetMap ways | Mapped horizontal routes, not certified engineering alignment. |
+| Access network & emergency stops | Named OSM ways and BBT system/safety references | 14 connecting paths and three stops. Illustrative heights, terminal links, crossover curve and interiors; source way IDs and original lines are included. |
 | Buildings and vegetation | OSM extracts acquired 26 December 2026 | Incomplete footprints and tags. Closed building ways and assembled multipolygon relations are included. Heights, roofs, facades and tree shapes may be inferred. |
 | Tunnel systems | Original geometry with BBT references | Representative rails, lining, slabs, walkways, cables, power, drainage, fire-water, lights, doors, passages, service tube, shafts, niches and access openings. |
 

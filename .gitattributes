@@ -1,0 +1,4 @@
+# Terrain grids and transparency masks must survive Windows checkouts byte-for-byte.
+*.bin binary
+*.jpg binary
+*.png binary

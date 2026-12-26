@@ -17,7 +17,7 @@ export class Navigation {
   private routeStop=false;
   private transition?:{from:THREE.Vector3;to:THREE.Vector3;fromTarget:THREE.Vector3;target:THREE.Vector3;elapsed:number};
   private followHeight=1.2;private followDistance=1;
-  constructor(private canvas:HTMLCanvasElement,route:RouteData,private meta:TerrainMeta,private ground:(p:Point)=>number,private wake:()=>void){
+  constructor(private canvas:HTMLCanvasElement,route:RouteData,private meta:TerrainMeta,private ground:(p:Point)=>number,private wake:()=>void,private extraBoreDistance:(p:THREE.Vector3)=>number=()=>Infinity){
     this.path=new FlightPath(route.main);this.alignment=new TunnelAlignment(route);
     const options={signal:this.events.signal};
     // Both mouse buttons look from the bird's position; middle drag translates.
@@ -105,7 +105,7 @@ export class Navigation {
     if(!Number.isFinite(delta))return;
     this.pause();this.routeStop=false;this.transition=undefined;
     const pixels=delta*(mode===1?16:mode===2?800:1),units=THREE.MathUtils.clamp(-pixels/100,-2,2);
-    const clearance=Math.abs(this.camera.position.y-this.ground(this.camera.position)),bore=this.alignment.boreDistance(this.camera.position);
+    const clearance=Math.abs(this.camera.position.y-this.ground(this.camera.position)),bore=Math.min(this.alignment.boreDistance(this.camera.position),this.extraBoreDistance(this.camera.position));
     const step=bore<.015?THREE.MathUtils.clamp(bore*.15,.0005,.002):THREE.MathUtils.clamp(clearance*.08,.006,.06);
     if(Math.sign(units)!==Math.sign(this.wheelRemaining))this.wheelRemaining=0;
     this.wheelRemaining=THREE.MathUtils.clamp(this.wheelRemaining+units*step,-step*3,step*3);this.wake();
@@ -142,7 +142,7 @@ export class Navigation {
       const right=new THREE.Vector3().crossVectors(forward,new THREE.Vector3(0,1,0)).normalize();
       const move=forward.multiplyScalar(pressed('KeyW','ArrowUp')-pressed('KeyS','ArrowDown')).addScaledVector(right,pressed('KeyD','ArrowRight')-pressed('KeyA','ArrowLeft'));
       move.y+=pressed('KeyE')-pressed('KeyQ');if(move.lengthSq()>1)move.normalize();
-      const bore=this.alignment.boreDistance(this.camera.position),clearance=Math.abs(this.camera.position.y-this.ground(this.camera.position));
+      const bore=Math.min(this.alignment.boreDistance(this.camera.position),this.extraBoreDistance(this.camera.position)),clearance=Math.abs(this.camera.position.y-this.ground(this.camera.position));
       const base=bore<.015?THREE.MathUtils.lerp(.008,.06,THREE.MathUtils.smoothstep(bore,.004,.015)):THREE.MathUtils.clamp(.06+clearance*.18,.06,.36);
       const cruise=base*(this.speed/.6)*(pressed('ShiftLeft','ShiftRight')?4:1)*(pressed('KeyC')?.15:1);
       move.multiplyScalar(cruise);const rate=move.lengthSq()?6:10,decay=Math.exp(-rate*dt);

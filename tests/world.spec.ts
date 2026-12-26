@@ -81,6 +81,26 @@ test('all 15 engineering systems can be approached, explained and cleared in the
   await page.click('#selection-peek');await expect(page.locator('#inspection-name')).toBeVisible();await page.click('#clear-inspection');await expect(page.locator('#selection-peek')).toBeHidden();
 });
 
+test('all three emergency stops have connected interiors in the same world',async({page})=>{
+  test.setTimeout(180000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});await ready(page);
+  await expect(page.locator('#network-select option[value]:not([value=""])')).toHaveCount(17);
+  for(const id of ['innsbruck-stop','st-jodok-stop','trens-stop']){
+    await panel(page);await page.selectOption('#network-select',id);await expect(page.locator('#stage')).toHaveAttribute('data-network',id,{timeout:20000});
+    await expect(page.locator('#selection-peek')).toContainText('emergency stop');await expect(page.locator('#inspection-description')).toContainText('not a passenger station');await expect(page.locator('#inspection-evidence')).toContainText('illustrative');
+    await page.click('#selection-peek');await page.click('#enter-network');await expect(page.locator('#stage')).toHaveAttribute('data-inside','true');await expect(page.locator('#stage')).toHaveAttribute('data-near-network',id,{timeout:20000});
+    expect(Number(await page.locator('#stage').getAttribute('data-network-details'))).toBeLessThanOrEqual(3);await expect(page.locator('canvas')).toHaveCount(1);
+    const start=await pose(page);await page.locator('canvas').focus();await page.keyboard.down('w');await expect.poll(async()=>{const p=await pose(page);return Math.hypot(p[0]-start[0],p[1]-start[1],p[2]-start[2]);},{timeout:20000}).toBeGreaterThan(.003);await page.keyboard.up('w');await page.keyboard.press('Escape');await expect(page.locator('#stage')).toHaveAttribute('data-inside','true');
+  }
+  expect(errors).toEqual([]);
+});
+
+test('mapped access routes can be entered, inspected, shared and restored',async({page})=>{
+  test.setTimeout(120000);await ready(page);await panel(page);await page.selectOption('#network-select','ahrental-access');await expect(page.locator('#stage')).toHaveAttribute('data-network','ahrental-access');await expect(page.locator('#inspection-evidence')).toContainText('OSM horizontal alignment');
+  await page.click('#selection-peek');await page.click('#enter-network');await expect(page.locator('#stage')).toHaveAttribute('data-inside','true');await expect(page.locator('#stage')).toHaveAttribute('data-near-network','ahrental-access');
+  const before=await pose(page);await expect.poll(()=>page.url()).toContain('component=ahrental-access');const url=page.url();await page.goto(url);await expect(page.locator('#stage')).toHaveAttribute('data-ready','true');await expect(page.locator('#network-select')).toHaveValue('ahrental-access');await expect(page.locator('#selection-peek')).toContainText('Ahrental access tunnel');expect(await pose(page)).toEqual(before);
+  await expect(page.locator('#stage')).toHaveAttribute('data-inside','true');await page.click('#selection-peek');await page.click('#clear-inspection');await expect(page.locator('#stage')).toHaveAttribute('data-network','');await expect(page.locator('#enter-network')).toBeHidden();
+});
+
 test('ground visibility and a selected close-up survive sharing and reload, paused',async({page,context})=>{
   await context.grantPermissions(['clipboard-write','clipboard-read']);await ready(page);await system(page,'drainage');await page.click('#navigation-settings');await page.locator('#terrain-opacity').fill('42');await expect(page.locator('#terrain-output')).toContainText('42%');
   const before=await pose(page);await page.click('#share-button');await expect(page.locator('#toast')).toContainText('copied');const url=await page.evaluate(()=>navigator.clipboard.readText());await page.goto(url);await expect(page.locator('#stage')).toHaveAttribute('data-ready','true');

@@ -43,3 +43,12 @@ All five implementation stages have been carried through for the public-data ver
 The follow-up fixes replace constant tunnel height with a clearly labeled estimated profile, expand scenery to all 16 streamed cells, include OSM forest/building relations, and replace the old 2,200-tree cap with spatially batched canopy LOD. Flight remains fast near the ground; C enables precise slow movement. Wheel motion translates the camera smoothly with bounded steps.
 
 The remaining fidelity work is data dependent: authorized tunnel BIM and surveyed vertical alignment, licensed detailed house models/photogrammetry, higher-resolution ground data and asset optimization on real devices. Dense cell construction can still hitch. This version is a working free-flight public-data reconstruction; passing tests do not establish AAA photorealism or as-built accuracy.
+## Underground network update — 0.6
+
+- [x] Import named OSM access, rescue, bypass and logistics geometry; retain original geographic lines and way IDs.
+- [x] Model terrain-anchored portal floors and continuous illustrative terminal connections.
+- [x] Add Innsbruck, St. Jodok and Trens emergency stops, with central galleries, escape links and exhaust passages.
+- [x] Render the lateral network in the existing world with automatic cutaways, bounded nearby detail, appropriate interior flight speed and terrain transparency.
+- [x] Add named network selection, interior entry, minimap routes, labels, inspection and shared-view restoration.
+
+Exact vertical profiles, cavern engineering, temporary workings and a complete equipment inventory still require authorized engineering data. The public model distinguishes mapped plan alignments from illustrative geometry; it does not claim complete BIM coverage.

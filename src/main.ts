@@ -37,8 +37,12 @@ function buildPlaces(){
     text.append(name,subtitle);button.append(number,text);button.addEventListener('click',()=>{select(place.id);setPanel(false);});item.append(button);list.append(item);
   });
   for(const component of components){const option=document.createElement('option');option.value=component.id;option.textContent=component.name;$<HTMLSelectElement>('#component-select').append(option);}
+  for(const [name,features]of [['Emergency stops',route.network?.stations||[]],['Access & rescue tunnels',route.network?.paths.filter(p=>p.kind==='access'||p.kind==='rescue')||[]],['Railway connections',route.network?.paths.filter(p=>p.kind==='rail')||[]],['Construction & service routes',route.network?.paths.filter(p=>p.kind==='service'||p.kind==='logistics')||[]]] as const){
+    const group=document.createElement('optgroup');group.label=name;for(const feature of features){const option=document.createElement('option');option.value=feature.id;option.textContent=feature.name;group.append(option);}$<HTMLSelectElement>('#network-select').append(group);
+  }
   const project=(p:{x:number;z:number})=>`${12+(p.x+17.5)/35*136},${12+(p.z+33)/70*216}`;
   $('#mini-map-svg').innerHTML=`<path d="M${route.main.map(project).join(' L')}"/>${route.landmarks.map(p=>{const[x,y]=project(p).split(',');return`<circle cx="${x}" cy="${y}" r="2.5"/>`;}).join('')}<path id="mini-camera" d="M0 -7L4 5L0 3L-4 5Z"/>`;
+  const svg=$('#mini-map-svg');for(const p of route.network?.paths||[]){const line=document.createElementNS('http://www.w3.org/2000/svg','path');line.setAttribute('d',`M${p.points.map(project).join(' L')}`);line.setAttribute('class',`network-mini ${p.kind}`);svg.insertBefore(line,svg.firstChild);}
 }
 function buildProfile(){
   if(!heights)return;
@@ -72,6 +76,8 @@ function inspect(info:PickInfo,area=''){
   state.component=info.id;featureArea=area;$('#inspection-info').hidden=false;
   $('#inspection-name').textContent=info.name;$('#inspection-description').textContent=info.description;$('#inspection-evidence').textContent=info.evidence;
   $('#inspection-kind').textContent=area?'MAPPED CONTEXT · ILLUSTRATIVE MODEL':'ILLUSTRATIVE ENGINEERING';
+  const network=scene?.network.feature(info.id);if(network)$('#inspection-kind').textContent='UNDERGROUND NETWORK · ILLUSTRATIVE INTERIOR';
+  $<HTMLSelectElement>('#network-select').value=network?info.id:'';$('#enter-network').hidden=!network;
   const link=$<HTMLAnchorElement>('#inspection-source');link.hidden=!info.source;if(info.source)link.href=info.source;
   $<HTMLSelectElement>('#component-select').value=componentById(info.id)?info.id:'';save();
   $('#selection-peek').hidden=false;$('#peek-name').textContent=info.name;$('#selection-peek').setAttribute('aria-label',`Read about ${info.name}`);
@@ -82,17 +88,18 @@ function renderFeatures(){
   for(const feature of features.slice(0,10)){const button=document.createElement('button');button.textContent=feature.name;button.dataset.feature=feature.id;button.type='button';button.addEventListener('click',()=>{scene?.inspectFeature(feature.area,feature.id);setPanel(false);});list.append(button);}
   if(pendingFeature&&scene.surroundings.ids.includes(pendingFeature.area)){const pending=pendingFeature;pendingFeature=undefined;scene.inspectFeature(pending.area,pending.id,false);}
 }
-function clearInspection(write=true){state.component='';featureArea='';pendingFeature=undefined;$('#inspection-info').hidden=true;$('#selection-peek').hidden=true;$<HTMLSelectElement>('#component-select').value='';scene?.clearInspection();if(write)save();}
+function clearInspection(write=true){state.component='';featureArea='';pendingFeature=undefined;$('#inspection-info').hidden=true;$('#selection-peek').hidden=true;$('#enter-network').hidden=true;$<HTMLSelectElement>('#network-select').value='';$<HTMLSelectElement>('#component-select').value='';scene?.clearInspection();if(write)save();}
 function fallback(message:string){
   scene?.dispose();scene=undefined;$('#stage').dataset.ready='false';$('#load-status').hidden=true;$('#fallback').hidden=false;$('#fallback p').textContent=message;
-  for(const id of ['free-flight','enter-tunnel','flight-play','approach-tunnel','zoom-in','zoom-out','reset-view','focus-place','flight-reverse','flight-speed','terrain-opacity','component-select'])$<HTMLButtonElement>(`#${id}`).disabled=true;
+  for(const id of ['free-flight','enter-tunnel','flight-play','approach-tunnel','zoom-in','zoom-out','reset-view','focus-place','flight-reverse','flight-speed','terrain-opacity','component-select','network-select','enter-network'])$<HTMLButtonElement>(`#${id}`).disabled=true;
 }
 async function shareView(){save();try{await navigator.clipboard.writeText(location.href);showToast('View link copied to clipboard.');}catch{showToast('Your view is saved in the address bar. Copy its URL to share.');}}
 function restore(){
-  const params=new URLSearchParams(location.hash.slice(1));state=readState(location.hash,route.landmarks.map(p=>p.id));renderUI();scene?.update(state);
+  const params=new URLSearchParams(location.hash.slice(1));state=readState(location.hash,route.landmarks.map(p=>p.id),[...(route.network?.paths||[]),...(route.network?.stations||[])].map(f=>f.id));renderUI();scene?.update(state);
   const camera=params.get('camera')?.split(',').map(Number),restored=camera?.length===6&&scene?.restoreCamera(camera);
   if(scene){scene.navigation.speed=THREEClamp(Number(params.get('speed'))||.6,.15,1.8);scene.navigation.direction=params.get('direction')==='-1'?-1:1;}
-  if(state.component&&componentById(state.component))scene?.inspectComponent(state.component,!restored);
+  if(state.component&&scene?.network.feature(state.component))scene.inspectNetwork(state.component,!restored);
+  else if(state.component&&componentById(state.component))scene?.inspectComponent(state.component,!restored);
   else if(params.get('featureArea')&&state.component){pendingFeature={area:params.get('featureArea')!,id:state.component};renderFeatures();}
   else if(!restored&&params.get('detail')==='tunnel')scene?.approachTunnel();
   else if(!restored&&(params.has('place')||params.get('fly')==='1'))scene?.focus(route.landmarks.find(p=>p.id===state.selected)!);
@@ -115,6 +122,8 @@ function setupEvents(){
   $<HTMLInputElement>('#flight-speed').addEventListener('input',e=>{if(scene){scene.navigation.speed=Number((e.target as HTMLInputElement).value);scene.requestRender();}});
   $<HTMLInputElement>('#terrain-opacity').addEventListener('input',e=>change({terrainOpacity:Number((e.target as HTMLInputElement).value)}));
   $('#component-select').addEventListener('change',e=>{const id=(e.target as HTMLSelectElement).value;if(id){scene?.inspectComponent(id);setPanel(false);}else clearInspection();});
+  $('#network-select').addEventListener('change',e=>{const id=(e.target as HTMLSelectElement).value;if(id){scene?.inspectNetwork(id);setPanel(false);}else clearInspection();});
+  $('#enter-network').addEventListener('click',()=>{scene?.enterNetwork(state.component);setPanel(false);});
   $('#enter-tunnel').addEventListener('click',()=>{clearInspection();scene?.enterTunnel();setPanel(false);});
   $('#free-flight').addEventListener('click',()=>{setPanel(false);void scene?.navigation.capturePointer();});
   $('#toggle-map').addEventListener('click',()=>setPanel(!document.body.classList.contains('panel-open')));$('#close-map').addEventListener('click',()=>setPanel(false));
@@ -129,11 +138,11 @@ function setupEvents(){
   });
   window.addEventListener('hashchange',()=>{scene?.navigation.pause();clearInspection(false);restore();});
 }
-async function loadJSON<T>(path:string):Promise<T>{const response=await fetch(`${import.meta.env.BASE_URL}data/${path}`,{signal:AbortSignal.timeout(20000)});if(!response.ok)throw new Error(`Missing ${path}`);return response.json();}
+async function loadJSON<T>(path:string):Promise<T>{const response=await fetch(`${import.meta.env.BASE_URL}data/${path}`,{cache:'no-cache',signal:AbortSignal.timeout(20000)});if(!response.ok)throw new Error(`Missing ${path}`);return response.json();}
 async function boot(){
   try{
     [meta,route]=await Promise.all([loadJSON<TerrainMeta>('terrain.json'),loadJSON<RouteData>('route.json')]);
-    state=readState(location.hash,route.landmarks.map(p=>p.id));buildPlaces();renderUI();setupEvents();
+    state=readState(location.hash,route.landmarks.map(p=>p.id),[...(route.network?.paths||[]),...(route.network?.stations||[])].map(f=>f.id));buildPlaces();renderUI();setupEvents();
     const response=await fetch(`${import.meta.env.BASE_URL}data/terrain.bin`,{signal:AbortSignal.timeout(20000)});if(!response.ok)throw new Error('Missing terrain');
     heights=decodeHeights(await response.arrayBuffer(),meta);buildProfile();
     const{AtlasScene}=await import('./scene');

@@ -10,6 +10,8 @@ import type {FeatureSelection} from './world/surroundings';
 import {WorldTiles,drapeUV,landscapeTexture} from './world/tiles';
 import {Atmosphere} from './world/atmosphere';
 import {TunnelReveal} from './world/reveal';
+import {NetworkLayout} from './world/network-layout';
+import {NetworkModel} from './world/network-model';
 import {Underground,CHUNK_KM} from './world/underground';
 import {coarseTube} from './world/alignment';
 import {componentById} from './detail/catalog';
@@ -26,15 +28,18 @@ export class AtlasScene {
   private reveal:TunnelReveal;private revealResolution={value:new THREE.Vector2(1,1)};
   private scene=new THREE.Scene();private renderer:THREE.WebGLRenderer;
   private underground:Underground;
+  readonly network:NetworkLayout;private networkModel:NetworkModel;
+  private networkLabels:{el:HTMLButtonElement;id:string;point:THREE.Vector3}[]=[];
+  private selectedNetwork='';
   private terrain:THREE.Mesh;
-  private lines:LineMaterial[]=[];private traces=new THREE.Group();private access=new THREE.Group();
+  private lines:LineMaterial[]=[];private traces=new THREE.Group();
   private labels:{el:HTMLButtonElement;landmark:Landmark}[]=[];
   private observer:ResizeObserver;private events=new AbortController();private raf=0;private disposed=false;
   private state:AppState;private lastEmit=0;private pointer=new THREE.Vector2();private raycaster=new THREE.Raycaster();
   private terrainUniforms={terrainOpacity:{value:.7},terrainVisibility:{value:1},revealCenter:{value:new THREE.Vector3()},revealRadius:{value:50},corridorMask:{value:new THREE.DataTexture(new Uint8Array([255]),1,1,THREE.RedFormat)}};
 
   constructor(private host:HTMLElement,private meta:TerrainMeta,private heights:Uint16Array,private route:RouteData,state:AppState,private callbacks:Callbacks){
-    this.state={...state};this.reveal=new TunnelReveal(route);this.renderer=new THREE.WebGLRenderer({antialias:true,alpha:true,powerPreference:'high-performance'});
+    this.state={...state};this.network=new NetworkLayout(route);this.networkModel=new NetworkModel(this.network);this.scene.add(this.networkModel.root);this.reveal=new TunnelReveal(route,this.network);this.renderer=new THREE.WebGLRenderer({antialias:true,alpha:true,powerPreference:'high-performance'});
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio,1.6));this.renderer.setClearColor(0x000000,0);
     this.renderer.outputColorSpace=THREE.SRGBColorSpace;this.renderer.toneMapping=THREE.ACESFilmicToneMapping;this.renderer.toneMappingExposure=1.05;
     this.renderer.shadowMap.enabled=true;this.renderer.shadowMap.type=THREE.PCFSoftShadowMap;this.renderer.shadowMap.autoUpdate=false;
@@ -42,18 +47,18 @@ export class AtlasScene {
     // A dark cutaway backdrop keeps sky from shining through the translucent rock.
     const rock=new THREE.Mesh(new THREE.PlaneGeometry(36,72),new THREE.MeshStandardMaterial({color:'#19292b',roughness:1}));rock.rotation.x=-Math.PI/2;rock.position.set(0,0,2);rock.userData.backdrop=true;this.scene.add(rock);
     this.terrainUniforms.corridorMask.value.needsUpdate=true;
-    void fetch(`${import.meta.env.BASE_URL}data/world/tunnel-mask.bin`,{signal:this.events.signal}).then(async r=>{if(!r.ok)return;const data=new Uint8Array(await r.arrayBuffer());if(this.disposed||data.length!==512*1024)return;const texture=new THREE.DataTexture(data,512,1024,THREE.RedFormat);texture.minFilter=THREE.LinearFilter;texture.magFilter=THREE.LinearFilter;texture.needsUpdate=true;this.terrainUniforms.corridorMask.value.dispose();this.terrainUniforms.corridorMask.value=texture;this.requestRender();}).catch(()=>{});
+    void fetch(`${import.meta.env.BASE_URL}data/world/tunnel-mask.bin`,{cache:'no-cache',signal:this.events.signal}).then(async r=>{if(!r.ok)return;const data=new Uint8Array(await r.arrayBuffer());if(this.disposed||data.length!==512*1024)return;const texture=new THREE.DataTexture(data,512,1024,THREE.RedFormat);texture.minFilter=THREE.LinearFilter;texture.magFilter=THREE.LinearFilter;texture.needsUpdate=true;this.terrainUniforms.corridorMask.value.dispose();this.terrainUniforms.corridorMask.value=texture;this.requestRender();}).catch(()=>{});
     this.renderer.info.autoReset=false;this.raycaster.layers.enable(1);
     const canvas=this.renderer.domElement;canvas.tabIndex=0;
     canvas.setAttribute('aria-label','Open world. Drag to look, W A S D to fly in the direction you face, Q and E descend and ascend, Shift boosts. F captures the mouse; Escape releases it. Wheel moves forward and backward.');
     host.prepend(canvas);
     this.scene.traverse(o=>{if(o instanceof THREE.Light)o.layers.enable(1);});
-    this.underground=new Underground(route);this.scene.add(this.underground.root);
+    this.underground=new Underground(route,this.network);this.scene.add(this.underground.root);
     this.surroundings=new WorldTiles(p=>this.coarseGround(p),()=>this.requestRender(),callbacks.status,callbacks.features,mesh=>this.configureTerrain(mesh));
     this.scene.add(this.surroundings.root);
     this.terrain=this.makeTerrain();this.terrain.userData.coarseTerrain=true;this.configureTerrain(this.terrain,true);this.scene.add(this.terrain);
     void this.surroundings.ready.then(async()=>{const overview=this.surroundings.manifest?.overview;if(!overview||this.disposed)return;try{const texture=await landscapeTexture(`${import.meta.env.BASE_URL}data/world/${overview.image}`,this.events.signal);if(this.disposed){texture.dispose();return;}drapeUV(this.terrain.geometry,overview.uvCorners);const m=this.terrain.material as THREE.MeshStandardMaterial;m.vertexColors=false;m.color.set('#ffffff');m.map=texture;m.needsUpdate=true;this.requestRender();}catch{}});
-    this.navigation=new Navigation(canvas,route,meta,p=>this.surroundings.elevation(p),()=>this.requestRender());
+    this.navigation=new Navigation(canvas,route,meta,p=>this.surroundings.elevation(p),()=>this.requestRender(),p=>this.network.nearest(p)?.distance??Infinity);
     this.buildNetwork();this.buildLabels();
     this.observer=new ResizeObserver(()=>this.resize());this.observer.observe(host);const panel=document.querySelector('#flight-panel');if(panel)this.observer.observe(panel);
     const options={signal:this.events.signal};
@@ -122,11 +127,11 @@ export class AtlasScene {
       const mesh=cylinderBetween(alignment.point(d,-31,-.8),alignment.point(d,31,-.8),.0019,mat);mesh.updateMatrix();mesh.geometry.setAttribute('chainage',new THREE.Float32BufferAttribute(new Float32Array(mesh.geometry.getAttribute('position').count).fill(d),1));passages.push(mesh.geometry.applyMatrix4(mesh.matrix));
     }
     const passageGeometry=mergeGeometries(passages)!;passages.forEach(g=>g.dispose());const passageMesh=new THREE.Mesh(passageGeometry,mat);passageMesh.userData.component='crosspassage';passageMesh.userData.coarse=true;this.scene.add(passageMesh);
-    for(const branch of this.route.branches){const end=branch.points.at(-1)!,level=alignment.axisElevation(alignment.west.nearest(end)*length);this.line(branch.points.map((p,i)=>new THREE.Vector3(p.x,THREE.MathUtils.lerp(this.coarseGround(branch.points[0]),level,i/(branch.points.length-1)),p.z)),0xe1b57f,this.access);}
-    this.scene.add(this.traces,this.access);
+    this.scene.add(this.traces);
   }
   private buildLabels(){
     for(const landmark of this.route.landmarks){const el=document.createElement('button');el.className='map-label';el.textContent=landmark.name;el.type='button';el.setAttribute('aria-label',`Explore ${landmark.name}`);el.addEventListener('click',()=>this.callbacks.select(landmark.id));this.host.append(el);this.labels.push({el,landmark});}
+    for(const f of this.network.features){const el=document.createElement('button');el.className='map-label network-label';el.textContent=f.name;el.type='button';el.setAttribute('aria-label',`Explore ${f.name}`);el.addEventListener('click',()=>this.inspectNetwork(f.id));this.host.append(el);this.networkLabels.push({el,id:f.id,point:this.network.focus(f.id)!});}
   }
   update(state:AppState){this.state={...state};this.terrainUniforms.terrainVisibility.value=state.terrainOpacity/100;this.requestRender();}
   private resize(){
@@ -145,26 +150,28 @@ export class AtlasScene {
       this.raf=0;if(this.disposed||document.hidden)return;
       const moving=this.navigation.update(time),camera=this.navigation.camera,target=this.navigation.controls.target,range=this.navigation.range;
       this.surroundings.update(camera.position,target,range);
-      const distance=this.underground.update(camera.position,target);
-      const inside=this.underground.inside(camera.position),ground=this.surroundings.elevation(camera.position);
+      const mainDistance=this.underground.update(camera.position,target),nearestNetwork=this.network.nearest(camera.position),distance=Math.min(mainDistance,nearestNetwork?.distance??Infinity);
+      const inside=this.underground.inside(camera.position)||this.network.inside(camera.position),ground=this.surroundings.elevation(camera.position);
+      this.networkModel.update(camera.position,inside);
       this.surroundings.setUnderground(inside);
       const below=camera.position.y<ground-.02;this.reveal.update(camera,!below);
       this.atmosphere.update(camera,ground,inside,below);(this.scene.background as THREE.Color).set(inside?'#101519':below?'#26333b':'#a9bdc6');
       (this.scene.fog as THREE.FogExp2).color.set(inside?'#151d22':below?'#26333b':'#a9bdc6');(this.scene.fog as THREE.FogExp2).density=inside?18:below?.18:.055;
       if(camera.position.distanceTo(this.shadowPosition)>.04||this.shadowTiles!==this.surroundings.contextCount){this.renderer.shadowMap.needsUpdate=true;this.shadowPosition.copy(camera.position);this.shadowTiles=this.surroundings.contextCount;}
-      this.navigation.updateClipping(Math.abs(camera.position.y-this.surroundings.elevation(camera.position)),this.underground.alignment.boreDistance(camera.position));
+      this.navigation.updateClipping(Math.abs(camera.position.y-this.surroundings.elevation(camera.position)),Math.min(this.underground.alignment.boreDistance(camera.position),nearestNetwork?.distance??Infinity));
       const closest=this.underground.alignment.west.nearest(target),center=this.underground.alignment.point(closest*this.underground.alignment.west.length);
-      this.terrainUniforms.revealCenter.value.copy(center);
+      const networkTarget=this.network.nearest(target);this.terrainUniforms.revealCenter.value.copy(networkTarget&&networkTarget.distance<center.distanceTo(target)?networkTarget.point:center);
       this.terrainUniforms.revealRadius.value=THREE.MathUtils.clamp(range*.38,.12,.9);
       this.terrainUniforms.terrainOpacity.value=THREE.MathUtils.lerp(.045,.6,THREE.MathUtils.smoothstep(distance,.12,2));
       if(camera.position.y<this.surroundings.elevation(camera.position)-.02)this.terrainUniforms.revealRadius.value=Math.max(.5,range*3);
-      this.traces.visible=false;this.access.visible=false;
+      this.traces.visible=false;
       this.state.selected=this.route.landmarks.reduce((a,b)=>Math.abs(a.position-this.navigation.progress)<Math.abs(b.position-this.navigation.progress)?a:b).id;
       this.renderer.info.reset();this.renderer.render(this.scene,camera);
       // Draw the inspected system through the surroundings, preserving its own depth.
       if(this.underground.hasSelection){const background=this.scene.background;this.scene.background=null;this.renderer.autoClear=false;this.renderer.clearDepth();camera.layers.set(1);this.renderer.render(this.scene,camera);camera.layers.set(0);this.renderer.autoClear=true;this.scene.background=background;}
       this.placeLabels();
-      const detail=inside?'Inside the tunnel':this.underground.detailed?(distance<.23?'Tunnel systems':'Tunnel structure'):'Open landscape';
+      const detail=inside?'Inside the tunnel':this.networkModel.detailCount&&nearestNetwork&&nearestNetwork.distance<mainDistance?(nearestNetwork.bore.kind==='station'?'Emergency stop':'Access & connecting tunnels'):this.underground.detailed?(distance<.23?'Tunnel systems':'Tunnel structure'):'Open landscape';
+      Object.assign(this.host.dataset,{network:this.selectedNetwork,networkPaths:String(this.route.network?.paths.length||0),emergencyStops:String(this.network.stations.length),networkDetails:String(this.networkModel.detailCount),nearNetwork:nearestNetwork?.bore.feature||''});
       Object.assign(this.host.dataset,{navigation:'free-flight',camera:this.navigation.snapshot().pose.join(','),progress:this.navigation.progress.toFixed(6),playing:String(this.navigation.playing),lod:detail,tiles:String(this.surroundings.count),areas:this.surroundings.ids.join(','),buildings:String(this.surroundings.buildingCount),trees:String(this.surroundings.treeCount),streaming:String(!this.surroundings.settled),sections:String(this.underground.count),drawCalls:String(this.renderer.info.render.calls),triangles:String(this.renderer.info.render.triangles),terrainOpacity:this.terrainUniforms.terrainOpacity.value.toFixed(3),inside:String(inside)});
       if(time-this.lastEmit>100||!moving){this.lastEmit=time;this.callbacks.navigation({...this.navigation.snapshot(),detail,opacity:this.terrainUniforms.terrainOpacity.value*this.state.terrainOpacity,tiles:this.surroundings.count,sections:this.underground.count,settled:!moving});}
       if(moving)this.requestRender();
@@ -172,6 +179,12 @@ export class AtlasScene {
   }
   private placeLabels(){
     const occupied:{x:number;y:number}[]=[],camera=this.navigation.camera;
+    if(this.underground.inside(camera.position)||this.network.inside(camera.position)){for(const {el}of [...this.labels,...this.networkLabels])el.hidden=true;return;}
+    for(const {el,id,point}of [...this.networkLabels].sort((a,b)=>Number(b.id===this.selectedNetwork)-Number(a.id===this.selectedNetwork))){
+      const v=point.clone().project(camera),x=(v.x*.5+.5)*this.host.clientWidth,y=(-v.y*.5+.5)*this.host.clientHeight,range=point.distanceTo(camera.position);
+      const show=range<9&&range>.1&&v.z>-1&&v.z<1&&x>60&&x<this.host.clientWidth-60&&y>180&&y<this.host.clientHeight-220&&!occupied.some(p=>Math.abs(p.x-x)<170&&Math.abs(p.y-y)<38);
+      el.hidden=!show;el.classList.toggle('selected',id===this.selectedNetwork);el.setAttribute('aria-pressed',String(id===this.selectedNetwork));if(show){el.style.left=`${x}px`;el.style.top=`${y}px`;occupied.push({x,y});}
+    }
     for(const{landmark,el}of [...this.labels].sort((a,b)=>Number(b.landmark.id===this.state.selected)-Number(a.landmark.id===this.state.selected))){
       const v=new THREE.Vector3(landmark.x,this.surroundings.elevation(landmark)+.03,landmark.z).project(camera),x=(v.x*.5+.5)*this.host.clientWidth,y=(-v.y*.5+.5)*this.host.clientHeight;
       const show=Math.hypot(landmark.x-camera.position.x,landmark.z-camera.position.z)<5&&this.navigation.range>.4&&v.z>-1&&v.z<1&&x>30&&x<this.host.clientWidth-30&&y>180&&y<this.host.clientHeight-220&&!occupied.some(p=>Math.abs(p.x-x)<130&&Math.abs(p.y-y)<30);
@@ -189,6 +202,7 @@ export class AtlasScene {
       if(hit.object.userData.coarseTerrain&&this.surroundings.contains(hit.point))continue;
       if(hit.object.userData.backdrop)continue;
       if(hit.object.userData.terrain){groundHit??=hit.point;continue;}
+      if(hit.object.userData.network){this.inspectNetwork(hit.object.userData.network,false);if(approach)this.navigation.frame(hit.point,.05);return;}
       const material=(hit.object as THREE.Mesh).material as THREE.Material;if(material.transparent&&material.opacity<.25)continue;
       const feature=this.surroundings.pick(hit);
       if(feature){this.inspectedFeature(feature,approach);return;}
@@ -199,20 +213,28 @@ export class AtlasScene {
   }
   inspectComponent(id:string,frame=true){
     const component=componentById(id);if(!component)return;
+    this.selectedNetwork='';this.networkModel.highlight('');
     this.underground.highlight(id);this.callbacks.inspect({...component});
-    if(frame){const point=this.underground.focusPoint(this.navigation.progress,id);this.navigation.frame(point,['crosspassage','lining','service'].includes(id)?.085:id==='shaft'?.025:.014);}
+    if(frame){let point=this.underground.focusPoint(this.navigation.progress,id);if(id==='access'){const nearest=this.network.bores.filter(b=>b.kind==='access'&&b.id!=='ampass-access').sort((a,b)=>a.path.at(a.path.length).distanceTo(this.navigation.camera.position)-b.path.at(b.path.length).distanceTo(this.navigation.camera.position))[0];if(nearest){point=nearest.path.at(nearest.path.length-.015);this.networkModel.highlight(nearest.feature);}}this.navigation.frame(point,['crosspassage','lining','service','access'].includes(id)?.085:id==='shaft'?.025:.014);}
     this.requestRender();
   }
-  clearInspection(){this.underground.highlight('');this.surroundings.clearSelection();this.requestRender();}
+  inspectNetwork(id:string,frame=true){
+    const feature=this.network.feature(id),point=this.network.focus(id),bore=this.network.bores.find(b=>b.id===id);if(!feature||!point||!bore)return;
+    this.underground.highlight('');this.surroundings.clearSelection();this.selectedNetwork=id;this.networkModel.highlight(id);this.callbacks.inspect({...feature});
+    if(frame){const range='position'in feature?.52:Math.max(.4,bore.path.length*.65),{right,forward}=bore.path.basis(bore.path.length/2);this.navigation.travel(point.clone().addScaledVector(right,range*.72).addScaledVector(forward,range*.3).add(new THREE.Vector3(0,range*.62,0)),point);}
+    this.requestRender();
+  }
+  enterNetwork(id:string){const bore=this.network.bores.find(b=>b.id===id);if(!bore)return;this.inspectNetwork(id,false);const d=bore.kind==='station'?bore.path.length/2:Math.min(.08,bore.path.length/2),height=-bore.radius*.6+.00165;this.navigation.travel(bore.path.offset(d,0,height),bore.path.offset(Math.min(bore.path.length,d+.025),0,height));}
+  clearInspection(){this.selectedNetwork='';this.networkModel.highlight('');this.underground.highlight('');this.surroundings.clearSelection();this.requestRender();}
   approachTunnel(){const p=this.underground.alignment.point(this.navigation.progress*this.underground.alignment.west.length);this.navigation.frame(p,.12);}
   enterTunnel(){const distance=this.navigation.progress*this.underground.alignment.west.length;this.navigation.travel(this.underground.alignment.point(distance,-35,-1),this.underground.alignment.point(Math.min(this.underground.alignment.west.length,distance+.025),-35,-1));}
   inspectFeature(area:string,id:string,frame=true){const selection=this.surroundings.select(area,id);if(selection)this.inspectedFeature(selection,frame);}
-  private inspectedFeature(selection:FeatureSelection,approach:boolean){this.underground.highlight('');this.callbacks.inspect(selection.info,selection.area);if(approach)this.navigation.frame(selection.point,selection.info.id.startsWith('tree')?.035:.065);this.requestRender();}
+  private inspectedFeature(selection:FeatureSelection,approach:boolean){this.selectedNetwork='';this.networkModel.highlight('');this.underground.highlight('');this.callbacks.inspect(selection.info,selection.area);if(approach)this.navigation.frame(selection.point,selection.info.id.startsWith('tree')?.035:.065);this.requestRender();}
   focus(landmark:Landmark){const p=this.surroundings.centerFor(landmark.id)||landmark;this.navigation.frame(new THREE.Vector3(p.x,this.surroundings.elevation(p),p.z),1.2);this.navigation.progress=landmark.position;}
   reset(){this.navigation.reset();}
   zoom(factor:number){this.navigation.zoom(factor);}
   focusCanvas(){this.renderer.domElement.focus({preventScroll:true});}
   captureCamera(){return this.navigation.snapshot().pose;}
   restoreCamera(values:number[]){return this.navigation.restore(values);}
-  dispose(){this.disposed=true;cancelAnimationFrame(this.raf);this.events.abort();this.observer.disconnect();this.navigation.dispose();this.underground.dispose();this.surroundings.dispose();const texture=(this.terrain.material as THREE.MeshStandardMaterial).map;if(texture){(texture.image as ImageBitmap)?.close?.();texture.dispose();}this.terrainUniforms.corridorMask.value.dispose();this.reveal.dispose();disposeObject(this.scene);this.renderer.dispose();this.renderer.domElement.remove();this.labels.forEach(l=>l.el.remove());}
+  dispose(){this.disposed=true;cancelAnimationFrame(this.raf);this.events.abort();this.observer.disconnect();this.navigation.dispose();this.underground.dispose();this.networkModel.dispose();this.surroundings.dispose();const texture=(this.terrain.material as THREE.MeshStandardMaterial).map;if(texture){(texture.image as ImageBitmap)?.close?.();texture.dispose();}this.terrainUniforms.corridorMask.value.dispose();this.reveal.dispose();disposeObject(this.scene);this.renderer.dispose();this.renderer.domElement.remove();this.labels.forEach(l=>l.el.remove());this.networkLabels.forEach(l=>l.el.remove());}
 }
