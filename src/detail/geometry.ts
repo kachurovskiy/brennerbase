@@ -50,7 +50,10 @@ function perforatedShell(radius:number,thickness:number,length:number,open:boole
     if(!solid(i-1,j)&&(open||i>0||!solid(a.length-2,j)))quad(p,s,S,P);
     if(!solid(i+1,j)&&(open||i<a.length-2||!solid(0,j)))quad(q,Q,R,r);
   }
-  const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));geometry.computeVertexNormals();return geometry;
+  const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));geometry.computeVertexNormals();
+  const positions=geometry.getAttribute('position'),normals=geometry.getAttribute('normal');
+  for(let i=0;i<positions.count;i++){const radial=new THREE.Vector3(positions.getX(i),positions.getY(i),0).normalize(),normal=new THREE.Vector3().fromBufferAttribute(normals,i),dot=radial.dot(normal);if(Math.abs(dot)>.75){radial.multiplyScalar(Math.sign(dot));normals.setXYZ(i,radial.x,radial.y,0);}}
+  return geometry;
 }
 
 export function cylinderBetween(a:THREE.Vector3,b:THREE.Vector3,radius:number,material:THREE.Material,segments=12):THREE.Mesh {

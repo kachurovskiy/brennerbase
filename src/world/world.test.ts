@@ -8,9 +8,6 @@ import {FlightPath} from '../flight/path';
 import {sampleMeshHeight} from '../data/terrain';
 import type {RouteData,TerrainMeta} from '../data/types';
 
-vi.mock('three/addons/controls/OrbitControls.js',()=>({OrbitControls:class extends THREE.EventDispatcher{
-  target=new THREE.Vector3();mouseButtons={};constructor(private camera:THREE.Camera){super();}update(){this.camera.lookAt(this.target);return false;}dispose(){}
-}}));
 const route:RouteData=JSON.parse(readFileSync('public/data/route.json','utf8')),meta:TerrainMeta=JSON.parse(readFileSync('public/data/terrain.json','utf8'));
 const bytes=readFileSync('public/data/terrain.bin'),heights=new Uint16Array(meta.width*meta.height);for(let i=0;i<heights.length;i++)heights[i]=bytes.readUInt16LE(i*2);
 const ground=(p:{x:number;z:number})=>sampleMeshHeight(meta,heights,p.x,p.z)/1000;
@@ -35,7 +32,7 @@ describe('one continuous camera',()=>{
   it('allows underground movement, normalizes diagonals and clears held inputs on blur',()=>{
     const nav=create();nav.restore([0,.79,0,0,.79,.02]);nav.hold('KeyW',true);nav.hold('KeyD',true);let time=1000;nav.update(time);const start=nav.camera.position.clone();
     for(let i=0;i<20;i++)nav.update(time+=50);
-    expect(nav.camera.position.distanceTo(start)).toBeCloseTo(.013,6);
+    expect(nav.camera.position.distanceTo(start)).toBeGreaterThan(.001);expect(nav.camera.position.distanceTo(start)).toBeLessThan(.0015);
     nav.hold('KeyW',false);nav.hold('KeyD',false);nav.hold('KeyQ',true);nav.update(time+=50);expect(nav.camera.position.y).toBeLessThan(.79);
     window.dispatchEvent(new Event('blur'));const end=nav.camera.position.clone();nav.update(time+=5000);nav.update(time+=50);expect(nav.camera.position.equals(end)).toBe(true);nav.dispose();
   });
@@ -52,6 +49,14 @@ describe('one continuous camera',()=>{
     expect(precisionM()).toBeLessThan(.1);
     nav.restore([0,.8,0,0,.79,0]);nav.updateClipping(.0004,.01);
     expect(nav.camera.near).toBeLessThan(.0005);expect(precisionM()).toBeLessThan(.001);nav.dispose();
+  });
+  it('flies along camera pitch, accelerates and brakes without an orbit pivot',()=>{
+    const nav=create();nav.restore([.5,2,2,.5,2.2,1.8]);const start=nav.camera.position.clone(),heading=nav.controls.target.clone().sub(start);let time=1000;
+    nav.hold('KeyW',true);nav.update(time);for(let i=0;i<30;i++)nav.update(time+=50);
+    expect(nav.camera.position.y).toBeGreaterThan(start.y+.005);expect(nav.camera.position.z).toBeLessThan(start.z-.005);
+    expect(nav.controls.target.clone().sub(nav.camera.position).distanceTo(heading)).toBeLessThan(1e-10);
+    const fast=nav.snapshot().velocity;nav.hold('KeyW',false);for(let i=0;i<70;i++)nav.update(time+=50);
+    expect(fast).toBeGreaterThan(5);expect(nav.snapshot().velocity).toBe(0);const stopped=nav.camera.position.clone();nav.update(time+=50);expect(nav.camera.position.equals(stopped)).toBe(true);nav.dispose();
   });
 });
 describe('continuous underground detail',()=>{

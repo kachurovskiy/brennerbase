@@ -37,13 +37,16 @@ export class Underground {
   readonly clip={value:new THREE.Vector2(1e6,-1e6)};
   private chunks=new Map<number,Chunk>();private selected='';
   private activeIndex=-1;private detail=false;
+  private cutaway={value:1};
   constructor(private route:RouteData){this.alignment=new TunnelAlignment(route);this.root.name='illustrative-underground';}
   get count(){return this.chunks.size;}
   get detailed(){return this.detail;}
   get hasSelection(){return !!this.selected&&this.detail;}
+  inside(camera:THREE.Vector3){const p=this.alignment.west.nearest(camera),d=p*this.alignment.west.length;return camera.distanceTo(this.alignment.point(d,-35))<.0041||camera.distanceTo(this.alignment.point(d,35))<.0041||camera.distanceTo(this.alignment.point(d,0,-12))<.003;}
   nearestDistance(camera:THREE.Vector3){const p=this.alignment.west.nearest(camera);return camera.distanceTo(this.alignment.point(p*this.alignment.west.length));}
   update(camera:THREE.Vector3,target:THREE.Vector3){
     const distance=this.nearestDistance(camera);
+    this.cutaway.value=this.inside(camera)?0:1;
     this.detail=distance<(this.detail?.8:.6);
     if(!this.detail){if(this.chunks.size)this.clear();return distance;}
     const fraction=this.alignment.west.nearest(camera.distanceTo(target)<.3?target:camera);
@@ -67,7 +70,7 @@ export class Underground {
   private add(index:number){
     const start=index*CHUNK_KM,end=Math.min(this.alignment.west.length,start+CHUNK_KM),center=(start+end)/2;
     const access=this.route.branches.some(b=>Math.abs(this.alignment.west.nearest(b.points.at(-1)!)*this.alignment.west.length-center)<CHUNK_KM/2);
-    const model=new TunnelModel({length:(end-start)*1000,shaft:index%3===1,access});
+    const model=new TunnelModel({length:(end-start)*1000,shaft:index%3===1,access,openRoof:false});
     const origin=this.alignment.section(center).center,sections=new Map<number,ReturnType<TunnelAlignment['section']>>();
     const warp=(p:THREE.Vector3)=>{
       const z=+p.z.toFixed(5);let s=sections.get(z);if(!s){s=this.alignment.section(center+z/1000);sections.set(z,s);}
@@ -96,23 +99,28 @@ export class Underground {
           if(object instanceof THREE.InstancedMesh)object.getMatrixAt(i,instance);else instance.identity();
           const geometry=object.geometry.clone().applyMatrix4(object.matrix.clone().multiply(instance));
           const nonIndexed=geometry.index?geometry.toNonIndexed():geometry;
-          const positions=nonIndexed.getAttribute('position'),out:number[]=[];
-          const triangle=(a:THREE.Vector3,b:THREE.Vector3,c:THREE.Vector3,depth=0)=>{
+          const positions=nonIndexed.getAttribute('position'),normals=nonIndexed.getAttribute('normal'),out:number[]=[],normalOut:number[]=[];
+          const triangle=(a:THREE.Vector3,b:THREE.Vector3,c:THREE.Vector3,na:THREE.Vector3,nb:THREE.Vector3,nc:THREE.Vector3,depth=0)=>{
             const ab=Math.abs(a.z-b.z),bc=Math.abs(b.z-c.z),ca=Math.abs(c.z-a.z);
             if(Math.max(ab,bc,ca)>14&&depth<12){
-              if(ab>=bc&&ab>=ca){const m=a.clone().add(b).multiplyScalar(.5);triangle(a,m,c,depth+1);triangle(m,b,c,depth+1);}
-              else if(bc>=ca){const m=b.clone().add(c).multiplyScalar(.5);triangle(a,b,m,depth+1);triangle(a,m,c,depth+1);}
-              else{const m=c.clone().add(a).multiplyScalar(.5);triangle(a,b,m,depth+1);triangle(m,b,c,depth+1);}
-            }else out.push(...warp(a).toArray(),...warp(b).toArray(),...warp(c).toArray());
+              if(ab>=bc&&ab>=ca){const m=a.clone().add(b).multiplyScalar(.5),nm=na.clone().add(nb).normalize();triangle(a,m,c,na,nm,nc,depth+1);triangle(m,b,c,nm,nb,nc,depth+1);}
+              else if(bc>=ca){const m=b.clone().add(c).multiplyScalar(.5),nm=nb.clone().add(nc).normalize();triangle(a,b,m,na,nb,nm,depth+1);triangle(a,m,c,na,nm,nc,depth+1);}
+              else{const m=c.clone().add(a).multiplyScalar(.5),nm=nc.clone().add(na).normalize();triangle(a,b,m,na,nb,nm,depth+1);triangle(m,b,c,nm,nb,nc,depth+1);}
+            }else for(const[p,n]of [[a,na],[b,nb],[c,nc]]){out.push(...warp(p).toArray());const right=sections.get(+p.z.toFixed(5))!.right;normalOut.push(right.x*n.x-right.z*n.z,n.y,right.z*n.x+right.x*n.z);}
           };
-          for(let v=0;v<positions.count;v+=3)triangle(new THREE.Vector3().fromBufferAttribute(positions,v),new THREE.Vector3().fromBufferAttribute(positions,v+1),new THREE.Vector3().fromBufferAttribute(positions,v+2));
-          const warped=new THREE.BufferGeometry();warped.setAttribute('position',new THREE.Float32BufferAttribute(out,3));warped.computeVertexNormals();batches.get(material)!.push(warped);
+          for(let v=0;v<positions.count;v+=3)triangle(new THREE.Vector3().fromBufferAttribute(positions,v),new THREE.Vector3().fromBufferAttribute(positions,v+1),new THREE.Vector3().fromBufferAttribute(positions,v+2),new THREE.Vector3().fromBufferAttribute(normals,v),new THREE.Vector3().fromBufferAttribute(normals,v+1),new THREE.Vector3().fromBufferAttribute(normals,v+2));
+          const warped=new THREE.BufferGeometry();warped.setAttribute('position',new THREE.Float32BufferAttribute(out,3));warped.setAttribute('normal',new THREE.Float32BufferAttribute(normalOut,3));batches.get(material)!.push(warped);
           if(nonIndexed!==geometry)nonIndexed.dispose();geometry.dispose();
         }
         object.geometry.dispose();group.remove(object);
       }
       for(const[material,geometries]of batches){const merged=mergeGeometries(geometries);geometries.forEach(g=>g.dispose());if(merged){const mesh=new THREE.Mesh(merged,material);mesh.userData.component=id;mesh.userData.smallDetail=smallMaterials.has(material);group.add(mesh);}}
     }
+    const configured=new Set<THREE.Material>();
+    for(const[id,group]of model.groups)group.traverse(o=>{if(!(o instanceof THREE.Mesh))return;const m=o.material as THREE.MeshStandardMaterial;if(configured.has(m))return;configured.add(m);
+      const roof=['lining','service','crosspassage'].includes(id),roofY=this.route.displayHeightM/1000+(id==='service'?-.012:id==='crosspassage'?-.0008:0);
+      m.onBeforeCompile=shader=>{shader.uniforms.openRoof=this.cutaway;shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 tunnelWorld;').replace('#include <worldpos_vertex>','#include <worldpos_vertex>\nvec4 tp=vec4(transformed,1.);\n#ifdef USE_INSTANCING\ntp=instanceMatrix*tp;\n#endif\ntunnelWorld=(modelMatrix*tp).xyz;');shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 tunnelWorld;uniform float openRoof;').replace('#include <color_fragment>',`#include <color_fragment>\n${roof?`if(openRoof>.5&&tunnelWorld.y>${roofY+.0003})discard;`:''}\nfloat grain=fract(sin(dot(floor(tunnelWorld*18000.),vec3(12.9898,78.233,37.719)))*43758.5453);float patches=sin(tunnelWorld.x*1700.)*sin(tunnelWorld.y*1100.)*sin(tunnelWorld.z*2200.);diffuseColor.rgb*=.96+grain*.05+patches*.025;`);};m.customProgramCacheKey=()=>`tunnel-surface-${id}`;
+    });
     model.root.scale.setScalar(.001);model.root.position.copy(origin);model.root.name=`tunnel-section-${index}`;
     this.root.add(model.root);this.chunks.set(index,{model,start,end,center});this.highlight(this.selected);
   }

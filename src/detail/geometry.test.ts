@@ -35,4 +35,11 @@ describe('physical inspection model',()=>{
     expect(readState('#detail=bad&component=building-NaN',['brenner']).component).toBe('');
     expect(readState('#detail=tunnel&component=drainage',['brenner']).component).toBe('drainage');
   });
+  it('resolves facade detail and building selection after flying within an existing cell',()=>{
+    const buildings=[0,1800].map((x,i)=>({id:i+1,name:`House ${i+1}`,type:'house',height:8,heightSource:'illustrative',points:[[x,0],[x+10,0],[x+10,10],[x,10],[x,0]]}));
+    const model=new SurfaceModel({id:'test',name:'test',size:2,halfSize:2000,baseElevation:0,buildings,trees:[],forests:[],roads:[],osmTimestamp:'',accuracy:''},new Uint16Array(4),{terrain:false,detailAt:{x:0,z:0}});
+    const facade=()=>model.groups.get('buildings')!.children.find(o=>o.userData.component==='facades')!;
+    const first=facade();expect(model.pick({object:first,instanceId:0} as THREE.Intersection)?.name).toBe('House 1');
+    model.updateDetail(1800,0);expect(first.parent).toBeNull();expect(model.pick({object:facade(),instanceId:0} as THREE.Intersection)?.name).toBe('House 2');disposeObject(model.root);
+  });
 });

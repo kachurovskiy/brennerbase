@@ -6,7 +6,10 @@ import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {sampleMeshHeight} from './data/terrain';
 import type {AppState,Landmark,Point,RouteData,TerrainMeta} from './data/types';
 import {Navigation,type NavigationSnapshot} from './world/navigation';
-import {Surroundings,type FeatureSelection} from './world/surroundings';
+import type {FeatureSelection} from './world/surroundings';
+import {WorldTiles,drapeUV,landscapeTexture} from './world/tiles';
+import {Atmosphere} from './world/atmosphere';
+import {TunnelReveal} from './world/reveal';
 import {Underground,CHUNK_KM} from './world/underground';
 import {componentById} from './detail/catalog';
 import {cylinderBetween,disposeObject} from './detail/geometry';
@@ -17,7 +20,9 @@ interface Callbacks {select:(id:string)=>void;inspect:(info:PickInfo,area?:strin
 
 export class AtlasScene {
   readonly navigation:Navigation;
-  readonly surroundings:Surroundings;
+  readonly surroundings:WorldTiles;
+  private atmosphere=new Atmosphere();private shadowPosition=new THREE.Vector3(Infinity,0,0);private shadowTiles=-1;
+  private reveal:TunnelReveal;private revealResolution={value:new THREE.Vector2(1,1)};
   private scene=new THREE.Scene();private renderer:THREE.WebGLRenderer;
   private underground:Underground;
   private terrain:THREE.Mesh;
@@ -25,24 +30,28 @@ export class AtlasScene {
   private labels:{el:HTMLButtonElement;landmark:Landmark}[]=[];
   private observer:ResizeObserver;private events=new AbortController();private raf=0;private disposed=false;
   private state:AppState;private lastEmit=0;private pointer=new THREE.Vector2();private raycaster=new THREE.Raycaster();
-  private terrainUniforms={terrainOpacity:{value:.7},terrainVisibility:{value:1},revealCenter:{value:new THREE.Vector3()},revealRadius:{value:50}};
+  private terrainUniforms={terrainOpacity:{value:.7},terrainVisibility:{value:1},revealCenter:{value:new THREE.Vector3()},revealRadius:{value:50},corridorMask:{value:new THREE.DataTexture(new Uint8Array([255]),1,1,THREE.RedFormat)}};
 
   constructor(private host:HTMLElement,private meta:TerrainMeta,private heights:Uint16Array,private route:RouteData,state:AppState,private callbacks:Callbacks){
-    this.state={...state};this.renderer=new THREE.WebGLRenderer({antialias:true,alpha:true,powerPreference:'high-performance'});
+    this.state={...state};this.reveal=new TunnelReveal(route);this.renderer=new THREE.WebGLRenderer({antialias:true,alpha:true,powerPreference:'high-performance'});
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio,1.6));this.renderer.setClearColor(0x000000,0);
     this.renderer.outputColorSpace=THREE.SRGBColorSpace;this.renderer.toneMapping=THREE.ACESFilmicToneMapping;this.renderer.toneMappingExposure=1.05;
+    this.renderer.shadowMap.enabled=true;this.renderer.shadowMap.type=THREE.PCFSoftShadowMap;this.renderer.shadowMap.autoUpdate=false;
+    this.scene.background=new THREE.Color('#a9bdc6');this.scene.fog=new THREE.FogExp2('#a9bdc6',.055);this.scene.add(this.atmosphere.root);
+    // A dark cutaway backdrop keeps sky from shining through the translucent rock.
+    const rock=new THREE.Mesh(new THREE.PlaneGeometry(36,72),new THREE.MeshStandardMaterial({color:'#19292b',roughness:1}));rock.rotation.x=-Math.PI/2;rock.position.set(0,0,2);rock.userData.backdrop=true;this.scene.add(rock);
+    this.terrainUniforms.corridorMask.value.needsUpdate=true;
+    void fetch(`${import.meta.env.BASE_URL}data/world/tunnel-mask.bin`,{signal:this.events.signal}).then(async r=>{if(!r.ok)return;const data=new Uint8Array(await r.arrayBuffer());if(this.disposed||data.length!==512*1024)return;const texture=new THREE.DataTexture(data,512,1024,THREE.RedFormat);texture.minFilter=THREE.LinearFilter;texture.magFilter=THREE.LinearFilter;texture.needsUpdate=true;this.terrainUniforms.corridorMask.value.dispose();this.terrainUniforms.corridorMask.value=texture;this.requestRender();}).catch(()=>{});
     this.renderer.info.autoReset=false;this.raycaster.layers.enable(1);
     const canvas=this.renderer.domElement;canvas.tabIndex=0;
-    canvas.setAttribute('aria-label','Continuous 3D atlas. Drag to orbit, right drag to look, scroll to zoom, W A S D to fly, Q and E to descend and ascend. Space follows the route; Escape pauses. Double click a feature to approach it.');
+    canvas.setAttribute('aria-label','Open world. Drag to look, W A S D to fly in the direction you face, Q and E descend and ascend, Shift boosts. F captures the mouse; Escape releases it. Wheel moves forward and backward.');
     host.prepend(canvas);
-    this.scene.add(new THREE.HemisphereLight(0xc8e3ee,0x35463c,2.4));
-    const sun=new THREE.DirectionalLight(0xffedcd,3);sun.position.set(-25,50,-20);this.scene.add(sun);
-    const fill=new THREE.DirectionalLight(0x9ccbd6,1.2);fill.position.set(30,-5,35);this.scene.add(fill);
     this.scene.traverse(o=>{if(o instanceof THREE.Light)o.layers.enable(1);});
     this.underground=new Underground(route);this.scene.add(this.underground.root);
-    this.surroundings=new Surroundings(p=>this.coarseGround(p),()=>this.requestRender(),callbacks.status,callbacks.features,mesh=>this.configureTerrain(mesh));
+    this.surroundings=new WorldTiles(p=>this.coarseGround(p),()=>this.requestRender(),callbacks.status,callbacks.features,mesh=>this.configureTerrain(mesh));
     this.scene.add(this.surroundings.root);
     this.terrain=this.makeTerrain();this.terrain.userData.coarseTerrain=true;this.configureTerrain(this.terrain,true);this.scene.add(this.terrain);
+    void this.surroundings.ready.then(async()=>{const overview=this.surroundings.manifest?.overview;if(!overview||this.disposed)return;try{const texture=await landscapeTexture(`${import.meta.env.BASE_URL}data/world/${overview.image}`,this.events.signal);if(this.disposed){texture.dispose();return;}drapeUV(this.terrain.geometry,overview.uvCorners);const m=this.terrain.material as THREE.MeshStandardMaterial;m.vertexColors=false;m.color.set('#ffffff');m.map=texture;m.needsUpdate=true;this.requestRender();}catch{}});
     this.navigation=new Navigation(canvas,route,meta,p=>this.surroundings.elevation(p),()=>this.requestRender());
     this.buildNetwork();this.buildLabels();
     this.observer=new ResizeObserver(()=>this.resize());this.observer.observe(host);const panel=document.querySelector('#flight-panel');if(panel)this.observer.observe(panel);
@@ -67,17 +76,21 @@ export class AtlasScene {
     return new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({vertexColors:true,roughness:1,side:THREE.DoubleSide}));
   }
   private configureTerrain(mesh:THREE.Mesh,coarse=false){
-    const material=mesh.material as THREE.MeshStandardMaterial;material.transparent=true;material.depthWrite=false;material.forceSinglePass=true;mesh.renderOrder=3;mesh.userData.terrain=true;
+    const material=mesh.material as THREE.MeshStandardMaterial;material.transparent=true;material.depthWrite=true;material.forceSinglePass=true;mesh.renderOrder=3;mesh.userData.terrain=true;
     material.onBeforeCompile=shader=>{
-      Object.assign(shader.uniforms,this.terrainUniforms,{tileHoles:this.surroundings.holes});
+      Object.assign(shader.uniforms,this.terrainUniforms,{tileHoles:this.surroundings.holes,viewReveal:{value:this.reveal.texture},revealResolution:this.revealResolution});
       shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 atlasWorld;').replace('#include <begin_vertex>','#include <begin_vertex>\natlasWorld=(modelMatrix*vec4(transformed,1.0)).xyz;');
-      shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 atlasWorld; uniform float terrainOpacity; uniform float terrainVisibility; uniform vec3 revealCenter; uniform float revealRadius; uniform vec3 tileHoles[2];');
+      shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 atlasWorld; uniform float terrainOpacity; uniform float terrainVisibility; uniform vec3 revealCenter; uniform float revealRadius; uniform vec3 tileHoles[16]; uniform sampler2D corridorMask; uniform sampler2D viewReveal; uniform vec2 revealResolution;');
       shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
-        ${coarse?'for(int i=0;i<2;i++){if(abs(atlasWorld.x-tileHoles[i].x)<tileHoles[i].z && abs(atlasWorld.z-tileHoles[i].y)<tileHoles[i].z)discard;}':''}
+        ${coarse?'for(int i=0;i<16;i++){if(abs(atlasWorld.x-tileHoles[i].x)<tileHoles[i].z && abs(atlasWorld.z-tileHoles[i].y)<tileHoles[i].z)discard;}':''}
         float outside=smoothstep(revealRadius*.35,revealRadius,distance(atlasWorld.xz,revealCenter.xz));
-        diffuseColor.a*=mix(terrainOpacity,.94,outside)*terrainVisibility;
-        float band=abs(fract(atlasWorld.y*4.0+.5)-.5);
-        diffuseColor.rgb*=1.0-.08*(1.0-smoothstep(0.0,max(fwidth(atlasWorld.y*4.0),.002),band));`);
+        float corridor=texture2D(corridorMask,(atlasWorld.xz+vec2(18.,34.))/vec2(36.,72.)).r;
+        float pathVisibility=min(mix(.22,1.,smoothstep(.07,.30,corridor)),mix(1.,.18,texture2D(viewReveal,gl_FragCoord.xy/revealResolution).a));
+        diffuseColor.a*=min(pathVisibility,mix(terrainOpacity,1.0,outside))*terrainVisibility;
+        if(diffuseColor.a<.004)discard;
+        float grain=fract(sin(dot(floor(atlasWorld.xz*1600.0),vec2(12.9898,78.233)))*43758.5453);
+        float closeDetail=1.0-smoothstep(.03,.25,distance(cameraPosition,atlasWorld));
+        diffuseColor.rgb*=1.0+(grain-.5)*.11*closeDetail;`);
     };
     material.customProgramCacheKey=()=>coarse?'atlas-terrain-coarse':'atlas-terrain-local';material.needsUpdate=true;
   }
@@ -117,13 +130,12 @@ export class AtlasScene {
   update(state:AppState){this.state={...state};this.terrainUniforms.terrainVisibility.value=state.terrainOpacity/100;this.requestRender();}
   private resize(){
     const w=this.host.clientWidth,h=this.host.clientHeight;if(!w||!h)return;
-    this.renderer.setSize(w,h);const camera=this.navigation.camera,previousAspect=camera.aspect;camera.aspect=w/h;
-    const panelHeight=document.querySelector('#flight-panel')?.getBoundingClientRect().height||140;
+    this.renderer.setSize(w,h);const camera=this.navigation.camera;camera.aspect=w/h;
+    this.renderer.getDrawingBufferSize(this.revealResolution.value);
+    const panelHeight=document.querySelector('#flight-panel')?.getBoundingClientRect().height||100;
     this.host.parentElement!.style.setProperty('--hud-height',`${panelHeight}px`);
-    // Frame the subject in the usable canvas above the navigation panel.
-    const offset=Math.max(0,(panelHeight+(w<650?12:22)-76)/2);
-    camera.setViewOffset(w,h,0,Math.round(offset),w,h);camera.updateProjectionMatrix();
-    if(Math.abs(previousAspect-camera.aspect)>.001&&this.navigation.range>30)this.navigation.zoom(Math.max(1,.76/previousAspect)/Math.max(1,.76/camera.aspect));
+    // Keep the bird's camera centered in the full viewport.
+    camera.clearViewOffset();camera.updateProjectionMatrix();
     this.lines.forEach(m=>m.resolution.set(w,h));this.requestRender();
   }
   requestRender(){
@@ -133,20 +145,26 @@ export class AtlasScene {
       const moving=this.navigation.update(time),camera=this.navigation.camera,target=this.navigation.controls.target,range=this.navigation.range;
       this.surroundings.update(camera.position,target,range);
       const distance=this.underground.update(camera.position,target);
+      const inside=this.underground.inside(camera.position),ground=this.surroundings.elevation(camera.position);
+      this.surroundings.setUnderground(inside);
+      const below=camera.position.y<ground-.02;this.reveal.update(camera,!below);
+      this.atmosphere.update(camera,ground,inside,below);(this.scene.background as THREE.Color).set(inside?'#101519':below?'#26333b':'#a9bdc6');
+      (this.scene.fog as THREE.FogExp2).color.set(inside?'#151d22':below?'#26333b':'#a9bdc6');(this.scene.fog as THREE.FogExp2).density=inside?18:below?.18:.055;
+      if(camera.position.distanceTo(this.shadowPosition)>.04||this.shadowTiles!==this.surroundings.contextCount){this.renderer.shadowMap.needsUpdate=true;this.shadowPosition.copy(camera.position);this.shadowTiles=this.surroundings.contextCount;}
       this.navigation.updateClipping(Math.abs(camera.position.y-this.surroundings.elevation(camera.position)),distance);
       const closest=this.underground.alignment.west.nearest(target),center=this.underground.alignment.point(closest*this.underground.alignment.west.length);
       this.terrainUniforms.revealCenter.value.copy(center);
-      this.terrainUniforms.revealRadius.value=THREE.MathUtils.clamp(range*.8,.12,80);
-      this.terrainUniforms.terrainOpacity.value=THREE.MathUtils.lerp(.06,.68,THREE.MathUtils.smoothstep(distance,.12,3));
+      this.terrainUniforms.revealRadius.value=THREE.MathUtils.clamp(range*.38,.12,.9);
+      this.terrainUniforms.terrainOpacity.value=THREE.MathUtils.lerp(.045,.6,THREE.MathUtils.smoothstep(distance,.12,2));
       if(camera.position.y<this.surroundings.elevation(camera.position)-.02)this.terrainUniforms.revealRadius.value=Math.max(.5,range*3);
-      this.traces.visible=!this.underground.detailed;this.access.visible=range>.3;
+      this.traces.visible=false;this.access.visible=false;
       this.state.selected=this.route.landmarks.reduce((a,b)=>Math.abs(a.position-this.navigation.progress)<Math.abs(b.position-this.navigation.progress)?a:b).id;
       this.renderer.info.reset();this.renderer.render(this.scene,camera);
       // Draw the inspected system through the surroundings, preserving its own depth.
-      if(this.underground.hasSelection){this.renderer.autoClear=false;this.renderer.clearDepth();camera.layers.set(1);this.renderer.render(this.scene,camera);camera.layers.set(0);this.renderer.autoClear=true;}
+      if(this.underground.hasSelection){const background=this.scene.background;this.scene.background=null;this.renderer.autoClear=false;this.renderer.clearDepth();camera.layers.set(1);this.renderer.render(this.scene,camera);camera.layers.set(0);this.renderer.autoClear=true;this.scene.background=background;}
       this.placeLabels();
-      const detail=this.underground.detailed?(distance<.23?'Tunnel systems':'Tunnel structure'):this.surroundings.count?'Buildings & landscape':'Alpine corridor';
-      Object.assign(this.host.dataset,{navigation:'continuous',camera:this.navigation.snapshot().pose.join(','),progress:this.navigation.progress.toFixed(6),playing:String(this.navigation.playing),lod:detail,tiles:String(this.surroundings.count),areas:this.surroundings.ids.join(','),sections:String(this.underground.count),drawCalls:String(this.renderer.info.render.calls),triangles:String(this.renderer.info.render.triangles),terrainOpacity:this.terrainUniforms.terrainOpacity.value.toFixed(3)});
+      const detail=inside?'Inside the tunnel':this.underground.detailed?(distance<.23?'Tunnel systems':'Tunnel structure'):'Open landscape';
+      Object.assign(this.host.dataset,{navigation:'free-flight',camera:this.navigation.snapshot().pose.join(','),progress:this.navigation.progress.toFixed(6),playing:String(this.navigation.playing),lod:detail,tiles:String(this.surroundings.count),areas:this.surroundings.ids.join(','),sections:String(this.underground.count),drawCalls:String(this.renderer.info.render.calls),triangles:String(this.renderer.info.render.triangles),terrainOpacity:this.terrainUniforms.terrainOpacity.value.toFixed(3),inside:String(inside)});
       if(time-this.lastEmit>100||!moving){this.lastEmit=time;this.callbacks.navigation({...this.navigation.snapshot(),detail,opacity:this.terrainUniforms.terrainOpacity.value*this.state.terrainOpacity,tiles:this.surroundings.count,sections:this.underground.count,settled:!moving});}
       if(moving)this.requestRender();
     });
@@ -155,18 +173,20 @@ export class AtlasScene {
     const occupied:{x:number;y:number}[]=[],camera=this.navigation.camera;
     for(const{landmark,el}of [...this.labels].sort((a,b)=>Number(b.landmark.id===this.state.selected)-Number(a.landmark.id===this.state.selected))){
       const v=new THREE.Vector3(landmark.x,this.surroundings.elevation(landmark)+.03,landmark.z).project(camera),x=(v.x*.5+.5)*this.host.clientWidth,y=(-v.y*.5+.5)*this.host.clientHeight;
-      const show=this.navigation.range>.4&&v.z>-1&&v.z<1&&x>30&&x<this.host.clientWidth-30&&y>65&&y<this.host.clientHeight-100&&!occupied.some(p=>Math.abs(p.x-x)<130&&Math.abs(p.y-y)<30);
+      const show=Math.hypot(landmark.x-camera.position.x,landmark.z-camera.position.z)<5&&this.navigation.range>.4&&v.z>-1&&v.z<1&&x>30&&x<this.host.clientWidth-30&&y>180&&y<this.host.clientHeight-220&&!occupied.some(p=>Math.abs(p.x-x)<130&&Math.abs(p.y-y)<30);
       el.hidden=!show;el.classList.toggle('selected',landmark.id===this.state.selected);el.setAttribute('aria-pressed',String(landmark.id===this.state.selected));if(show){el.style.left=`${x}px`;el.style.top=`${y}px`;occupied.push({x,y});}
     }
     const compass=document.querySelector<HTMLElement>('#north-arrow');if(compass)compass.style.transform=`rotate(${-THREE.MathUtils.radToDeg(this.navigation.controls.getAzimuthalAngle())}deg)`;
   }
   private pick(event:MouseEvent,approach:boolean){
+    if(this.navigation.locked)return;
     const rect=this.renderer.domElement.getBoundingClientRect();this.raycaster.setFromCamera(new THREE.Vector2((event.clientX-rect.left)/rect.width*2-1,-(event.clientY-rect.top)/rect.height*2+1),this.navigation.camera);
     const pickables:THREE.Object3D[]=[];this.scene.traverseVisible(o=>{if(o instanceof THREE.Mesh)pickables.push(o);});
     const hits=this.raycaster.intersectObjects(pickables,false);let groundHit:THREE.Vector3|undefined;
     for(const hit of hits){
       if(hit.object.userData.coarse&&hit.point.z>this.underground.clip.value.x&&hit.point.z<this.underground.clip.value.y)continue;
       if(hit.object.userData.coarseTerrain&&this.surroundings.contains(hit.point))continue;
+      if(hit.object.userData.backdrop)continue;
       if(hit.object.userData.terrain){groundHit??=hit.point;continue;}
       const material=(hit.object as THREE.Mesh).material as THREE.Material;if(material.transparent&&material.opacity<.25)continue;
       const feature=this.surroundings.pick(hit);
@@ -184,6 +204,7 @@ export class AtlasScene {
   }
   clearInspection(){this.underground.highlight('');this.surroundings.clearSelection();this.requestRender();}
   approachTunnel(){const p=this.underground.alignment.point(this.navigation.progress*this.underground.alignment.west.length);this.navigation.frame(p,.12);}
+  enterTunnel(){const distance=this.navigation.progress*this.underground.alignment.west.length;this.navigation.travel(this.underground.alignment.point(distance,-35,-1),this.underground.alignment.point(Math.min(this.underground.alignment.west.length,distance+.025),-35,-1));}
   inspectFeature(area:string,id:string,frame=true){const selection=this.surroundings.select(area,id);if(selection)this.inspectedFeature(selection,frame);}
   private inspectedFeature(selection:FeatureSelection,approach:boolean){this.underground.highlight('');this.callbacks.inspect(selection.info,selection.area);if(approach)this.navigation.frame(selection.point,selection.info.id.startsWith('tree')?.035:.065);this.requestRender();}
   focus(landmark:Landmark){const p=this.surroundings.centerFor(landmark.id)||landmark;this.navigation.frame(new THREE.Vector3(p.x,this.surroundings.elevation(p),p.z),1.2);this.navigation.progress=landmark.position;}
@@ -192,5 +213,5 @@ export class AtlasScene {
   focusCanvas(){this.renderer.domElement.focus({preventScroll:true});}
   captureCamera(){return this.navigation.snapshot().pose;}
   restoreCamera(values:number[]){return this.navigation.restore(values);}
-  dispose(){this.disposed=true;cancelAnimationFrame(this.raf);this.events.abort();this.observer.disconnect();this.navigation.dispose();this.underground.dispose();this.surroundings.dispose();disposeObject(this.scene);this.renderer.dispose();this.renderer.domElement.remove();this.labels.forEach(l=>l.el.remove());}
+  dispose(){this.disposed=true;cancelAnimationFrame(this.raf);this.events.abort();this.observer.disconnect();this.navigation.dispose();this.underground.dispose();this.surroundings.dispose();const texture=(this.terrain.material as THREE.MeshStandardMaterial).map;if(texture){(texture.image as ImageBitmap)?.close?.();texture.dispose();}this.terrainUniforms.corridorMask.value.dispose();this.reveal.dispose();disposeObject(this.scene);this.renderer.dispose();this.renderer.domElement.remove();this.labels.forEach(l=>l.el.remove());}
 }

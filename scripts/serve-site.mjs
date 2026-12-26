@@ -2,7 +2,7 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { resolve,extname,sep } from 'node:path';
 import {fileURLToPath} from 'node:url';
-const types={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.bin':'application/octet-stream','.svg':'image/svg+xml','.png':'image/png'};
+const types={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.bin':'application/octet-stream','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp'};
 export function createPreviewServer(root=resolve('docs')){
 return http.createServer(async(req,res)=>{
   try{

@@ -7,7 +7,7 @@ export class TunnelModel {
   root=new THREE.Group();
   groups=new Map<string,THREE.Group>();
   private shellMeshes:{mesh:THREE.Mesh;radius:number;thickness:number;length:number;openings?:ShellOpening[]}[]=[];
-  constructor(private options:{length?:number;connections?:boolean;shaft?:boolean;access?:boolean}={}){
+  constructor(private options:{length?:number;connections?:boolean;shaft?:boolean;access?:boolean;openRoof?:boolean}={}){
     for(const component of components){const group=new THREE.Group();group.name=component.name;group.userData.component=component.id;this.groups.set(component.id,group);this.root.add(group);}
     this.build();
     this.batchStatic();
@@ -27,7 +27,7 @@ export class TunnelModel {
   }
   private pipe(id:string,a:number[],b:number[],r:number,material:THREE.Material){const mesh=cylinderBetween(new THREE.Vector3().fromArray(a),new THREE.Vector3().fromArray(b),r,material);this.groups.get(id)!.add(mesh);return mesh;}
   private lining(id:string,radius:number,thickness:number,length:number,position:number[],color:string,openings:ShellOpening[]=[]){
-    const mesh=new THREE.Mesh(shell(radius,thickness,length,true,openings),this.material(color));mesh.position.fromArray(position);this.groups.get(id)!.add(mesh);
+    const mesh=new THREE.Mesh(shell(radius,thickness,length,id==='shaft'||(this.options.openRoof??true),openings),this.material(color));mesh.position.fromArray(position);this.groups.get(id)!.add(mesh);
     this.shellMeshes.push({mesh,radius,thickness,length,openings});return mesh;
   }
   private build(){
@@ -44,7 +44,7 @@ export class TunnelModel {
       this.lining('lining',4.05,.35,length,[x,0,0],'#afb4a9',openings);
       // Narrow rings articulate segment joints without repeating a full shell.
       const ringPositions=Array.from({length:Math.floor(length/3)+1},(_,i)=>-half+i*3).filter(z=>!openings.some(h=>z>=h.start&&z<=h.end));
-      const rings=new THREE.InstancedMesh(shell(4.04,.035,.035,true,[],12),this.material('#697f7b'),ringPositions.length);
+      const rings=new THREE.InstancedMesh(shell(4.04,.035,.035,this.options.openRoof??true,[],18),this.material('#697f7b'),ringPositions.length);
       const ringTransform=new THREE.Object3D();ringPositions.forEach((z,i)=>{ringTransform.position.set(x,0,z);ringTransform.updateMatrix();rings.setMatrixAt(i,ringTransform.matrix);});
       this.groups.get('lining')!.add(rings);this.shellMeshes.push({mesh:rings,radius:4.04,thickness:.035,length:.035});
       this.box('invert',[5.3,.42,length],[x,-3.04,0],concrete);

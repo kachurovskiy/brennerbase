@@ -1,4 +1,4 @@
-**Current implementation: one continuous world (v0.4).** The original plan below is retained as research history. Surface, cutaway, network and separate anatomy modes have been superseded by a shared perspective camera, automatic terrain/feature detail, streamed underground sections, and adaptive transparency. See README.md and RELEASE.md for current behavior and validation.
+**Current implementation: free-flight open world (v0.5).** The original atlas plan below is retained as research history. Its orbit camera, isolated scenery areas and separate modes have been superseded by camera-relative bird flight, continuous terrain/imagery streaming, full tunnel interiors and adaptive transparency. See [the open-world plan](OPEN_WORLD_PLAN.md), [README](README.md) and [release notes](RELEASE.md) for current behavior and validation.
 
 **Brenner Base Tunnel browser visualization — proposed implementation plan**
 

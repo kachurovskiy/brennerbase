@@ -1,5 +1,6 @@
 import './style.css';
 import './world/world.css';
+import './world/open-world.css';
 import type {AtlasScene,SceneSnapshot} from './scene';
 import {decodeHeights,pointAlong,sampleHeight} from './data/terrain';
 import type {AppState,RouteData,TerrainMeta} from './data/types';
@@ -16,10 +17,12 @@ function urlHash(){const params=new URLSearchParams(stateHash(state));if(scene)p
 function save(){if(state)history.replaceState(null,'',urlHash());}
 function change(patch:Partial<AppState>){state={...state,...patch};renderUI();scene?.update(state);save();}
 function select(id:string){const place=route.landmarks.find(p=>p.id===id);if(!place)return;change({selected:id,position:place.position});scene?.focus(place);}
+function setPanel(open:boolean){document.body.classList.toggle('panel-open',open);$('#toggle-map').setAttribute('aria-expanded',String(open));if(open){scene?.navigation.pause();scene?.navigation.releasePointer();$('#close-map').focus({preventScroll:true});}else scene?.focusCanvas();}
 function renderUI(){
   document.querySelectorAll<HTMLButtonElement>('[data-place]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.place===state.selected)));
   const place=route.landmarks.find(p=>p.id===state.selected)!;
   $('#place-category').textContent=place.category;$('#place-name').textContent=place.name;$('#place-description').textContent=place.description;$('#place-country').textContent=place.country;
+  $('#hud-place').textContent=place.name;
   $<HTMLInputElement>('#terrain-opacity').value=String(state.terrainOpacity);
   $<HTMLInputElement>('#profile-position').value=String(Math.round(state.position*1000));
   $<HTMLInputElement>('#flight-progress').value=String(Math.round(state.position*1000));$('#flight-percent').textContent=`${Math.round(state.position*100)}%`;
@@ -31,9 +34,11 @@ function buildPlaces(){
     const item=document.createElement('li'),button=document.createElement('button');button.type='button';button.dataset.place=place.id;
     const number=document.createElement('span');number.className='place-number';number.textContent=String(i+1).padStart(2,'0');
     const text=document.createElement('span'),name=document.createElement('strong'),subtitle=document.createElement('small');name.textContent=place.name;subtitle.textContent=place.subtitle;
-    text.append(name,subtitle);button.append(number,text);button.addEventListener('click',()=>select(place.id));item.append(button);list.append(item);
+    text.append(name,subtitle);button.append(number,text);button.addEventListener('click',()=>{select(place.id);setPanel(false);});item.append(button);list.append(item);
   });
   for(const component of components){const option=document.createElement('option');option.value=component.id;option.textContent=component.name;$<HTMLSelectElement>('#component-select').append(option);}
+  const project=(p:{x:number;z:number})=>`${12+(p.x+17.5)/35*136},${12+(p.z+33)/70*216}`;
+  $('#mini-map-svg').innerHTML=`<path d="M${route.main.map(project).join(' L')}"/>${route.landmarks.map(p=>{const[x,y]=project(p).split(',');return`<circle cx="${x}" cy="${y}" r="2.5"/>`;}).join('')}<path id="mini-camera" d="M0 -7L4 5L0 3L-4 5Z"/>`;
 }
 function buildProfile(){
   if(!heights)return;
@@ -53,6 +58,9 @@ function renderNavigation(snapshot:SceneSnapshot){
   renderUI();
   $('#flight-play').textContent=snapshot.playing?'Pause flight':'Follow route →';$('#flight-play').setAttribute('aria-pressed',String(snapshot.playing));
   $('#flight-status').textContent=snapshot.playing?'Following the corridor':'Free navigation';
+  $('#hud-speed').textContent=String(Math.round(snapshot.velocity));$('#hud-altitude').textContent=Math.round(snapshot.pose[1]*1000).toLocaleString();$('#hud-heading').textContent=`${Math.round(snapshot.heading)}°`;
+  $('#free-flight').innerHTML=snapshot.locked?'Flying <kbd>Esc</kbd>':'Take flight <kbd>F</kbd>';
+  $('#mini-camera').setAttribute('transform',`translate(${12+(snapshot.pose[0]+17.5)/35*136},${12+(snapshot.pose[2]+33)/70*216}) rotate(${snapshot.heading})`);
   $('#flight-reverse').textContent=snapshot.direction===1?'Southbound ↓':'Northbound ↑';
   $('#flight-speed-value').textContent=`${(snapshot.speed/.6).toFixed(1)}×`;$<HTMLInputElement>('#flight-speed').value=String(snapshot.speed);
   $('#terrain-output').textContent=state.terrainOpacity===100?'Auto':`${state.terrainOpacity}% · auto`;
@@ -67,19 +75,17 @@ function inspect(info:PickInfo,area=''){
   const link=$<HTMLAnchorElement>('#inspection-source');link.hidden=!info.source;if(info.source)link.href=info.source;
   $<HTMLSelectElement>('#component-select').value=componentById(info.id)?info.id:'';save();
   $('#selection-peek').hidden=false;$('#peek-name').textContent=info.name;$('#selection-peek').setAttribute('aria-label',`Read about ${info.name}`);
-  if(!matchMedia('(max-width: 650px)').matches){const sidebar=$('.sidebar'),panel=$('.world-inspector');sidebar.scrollTo({top:panel.offsetTop-sidebar.offsetTop-22,behavior:'instant'});}
-  else if($('.stage-wrap').getBoundingClientRect().top< -100)$('.stage-wrap').scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
 }
 function renderFeatures(){
   if(!scene)return;const query=$<HTMLInputElement>('#feature-search').value,features=scene.surroundings.features(query),list=$('#feature-list');list.replaceChildren();
   $('#feature-count').textContent=features.length?`${features.length.toLocaleString()} matching features · showing ${Math.min(features.length,10)}`:scene.surroundings.count?'No matches in the loaded surroundings.':'Approach a place to load its surroundings.';
-  for(const feature of features.slice(0,10)){const button=document.createElement('button');button.textContent=feature.name;button.dataset.feature=feature.id;button.type='button';button.addEventListener('click',()=>scene?.inspectFeature(feature.area,feature.id));list.append(button);}
+  for(const feature of features.slice(0,10)){const button=document.createElement('button');button.textContent=feature.name;button.dataset.feature=feature.id;button.type='button';button.addEventListener('click',()=>{scene?.inspectFeature(feature.area,feature.id);setPanel(false);});list.append(button);}
   if(pendingFeature&&scene.surroundings.ids.includes(pendingFeature.area)){const pending=pendingFeature;pendingFeature=undefined;scene.inspectFeature(pending.area,pending.id,false);}
 }
 function clearInspection(write=true){state.component='';featureArea='';pendingFeature=undefined;$('#inspection-info').hidden=true;$('#selection-peek').hidden=true;$<HTMLSelectElement>('#component-select').value='';scene?.clearInspection();if(write)save();}
 function fallback(message:string){
   scene?.dispose();scene=undefined;$('#stage').dataset.ready='false';$('#load-status').hidden=true;$('#fallback').hidden=false;$('#fallback p').textContent=message;
-  for(const id of ['flight-play','approach-tunnel','zoom-in','zoom-out','reset-view','focus-place','flight-reverse','flight-speed','terrain-opacity','component-select'])$<HTMLButtonElement>(`#${id}`).disabled=true;
+  for(const id of ['free-flight','enter-tunnel','flight-play','approach-tunnel','zoom-in','zoom-out','reset-view','focus-place','flight-reverse','flight-speed','terrain-opacity','component-select'])$<HTMLButtonElement>(`#${id}`).disabled=true;
 }
 async function shareView(){save();try{await navigator.clipboard.writeText(location.href);showToast('View link copied to clipboard.');}catch{showToast('Your view is saved in the address bar. Copy its URL to share.');}}
 function restore(){
@@ -108,11 +114,15 @@ function setupEvents(){
   });
   $<HTMLInputElement>('#flight-speed').addEventListener('input',e=>{if(scene){scene.navigation.speed=Number((e.target as HTMLInputElement).value);scene.requestRender();}});
   $<HTMLInputElement>('#terrain-opacity').addEventListener('input',e=>change({terrainOpacity:Number((e.target as HTMLInputElement).value)}));
-  $('#component-select').addEventListener('change',e=>{const id=(e.target as HTMLSelectElement).value;if(id)scene?.inspectComponent(id);else clearInspection();});
+  $('#component-select').addEventListener('change',e=>{const id=(e.target as HTMLSelectElement).value;if(id){scene?.inspectComponent(id);setPanel(false);}else clearInspection();});
+  $('#enter-tunnel').addEventListener('click',()=>{clearInspection();scene?.enterTunnel();setPanel(false);});
+  $('#free-flight').addEventListener('click',()=>{setPanel(false);void scene?.navigation.capturePointer();});
+  $('#toggle-map').addEventListener('click',()=>setPanel(!document.body.classList.contains('panel-open')));$('#close-map').addEventListener('click',()=>setPanel(false));
+  window.addEventListener('keydown',e=>{if(e.code==='Escape'&&document.body.classList.contains('panel-open'))setPanel(false);});
   $('#clear-inspection').addEventListener('click',()=>clearInspection());$('#feature-search').addEventListener('input',renderFeatures);$('#retry-details').addEventListener('click',()=>scene?.surroundings.retry());
   $('#share-button').addEventListener('click',shareView);
   $('#navigation-settings').addEventListener('click',()=>{const expanded=$('#navigation-settings').getAttribute('aria-expanded')!=='true';$('#navigation-settings').setAttribute('aria-expanded',String(expanded));$('#navigation-settings').textContent=expanded?'Done':'Settings';$('#flight-panel').classList.toggle('expanded',expanded);});
-  $('#selection-peek').addEventListener('click',()=>{$('.world-inspector').scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});$<HTMLSelectElement>('#component-select').focus({preventScroll:true});});
+  $('#selection-peek').addEventListener('click',()=>{setPanel(true);$('.world-inspector').scrollIntoView({block:'start',behavior:'instant'});$<HTMLSelectElement>('#component-select').focus({preventScroll:true});});
   document.querySelectorAll<HTMLButtonElement>('[data-flight-key]').forEach(button=>{
     button.addEventListener('pointerdown',e=>{e.preventDefault();button.setPointerCapture(e.pointerId);scene?.navigation.hold(button.dataset.flightKey!,true);});
     for(const name of ['pointerup','pointercancel','lostpointercapture'])button.addEventListener(name,()=>scene?.navigation.hold(button.dataset.flightKey!,false));
@@ -134,7 +144,7 @@ async function boot(){
   }catch(error){console.warn('Data unavailable',error);fallback('Some landscape data could not be loaded. Check your connection and try again.');}
 }
 
-for(const[id,dialog]of [['sources-button','sources-dialog'],['credits-button','sources-dialog'],['project-button','project-dialog'],['controls-button','controls-dialog']])$(`#${id}`).addEventListener('click',()=>{scene?.navigation.pause();$<HTMLDialogElement>(`#${dialog}`).showModal();});
+for(const[id,dialog]of [['sources-button','sources-dialog'],['credits-button','sources-dialog'],['project-button','project-dialog'],['controls-button','controls-dialog']])$(`#${id}`).addEventListener('click',()=>{scene?.navigation.pause();scene?.navigation.releasePointer();$<HTMLDialogElement>(`#${dialog}`).showModal();});
 document.querySelectorAll<HTMLDialogElement>('dialog').forEach(dialog=>{
   dialog.querySelector('.close-dialog')!.addEventListener('click',()=>dialog.close());
   dialog.addEventListener('click',e=>{if(e.target===dialog){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close();}});

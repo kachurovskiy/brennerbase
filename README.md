@@ -1,81 +1,73 @@
-# Brenner Atlas
+# Brenner Atlas — open world
 
-A static TypeScript/HTML atlas of the Brenner Base Tunnel, built with Vite and Three.js. **The ready-to-serve GitHub Pages site is in `docs/`.** Commit that folder with the source files. No custom GitHub Actions workflow or build on GitHub is required. No public deployment has been created.
+Fly through the Brenner corridor in a static TypeScript/HTML app built with Three.js and Vite. The camera moves freely in the direction you face, from the Alpine landscape into the tunnel interior. Terrain, houses, trees and technical systems share one continuous world.
 
-Explore one continuous 3D world. The same perspective camera takes you from the Alpine corridor to individual houses, trees, and illustrative underground fittings. There are no surface/network/anatomy modes or separate model windows.
+**The ready-to-serve site is in `docs/`.** Include that entire folder in the repository. No build on GitHub, API keys, map subscription, backend or external runtime assets are required. No public deployment has been created.
 
-- Regional terrain transitions to finer local terrain near six places. Buildings, roads, and trees stream into the same scene.
-- Both mapped main tubes remain visible. Approaching them loads physical tunnel sections with 15 inspectable systems, including pipes, cables, shafts, cross-passages, and equipment. Roofs open automatically at close range; selected buried systems reveal surrounding structure through transparency.
-- Terrain transparency responds to camera distance. A visibility slider allows additional adjustment. All geometry uses one consistent scale.
-- Mouse, keyboard, touch gestures, route following, place shortcuts, and a feature inspector all control the same camera. Shared links restore the exact camera, selection, terrain visibility, flight speed, and direction, always paused.
+See the [implementation plan](OPEN_WORLD_PLAN.md), [release verification](RELEASE.md), and [dataset notices](public/data/NOTICE.md).
 
-At most two local surface areas and three detailed underground sections are retained. The renderer works on demand and pauses in hidden tabs. No runtime map API, API keys, analytics, external fonts, or paid service is required.
+## Run locally
 
-## Run
+On Windows, double-click **Start Brenner Atlas.cmd**, or run `npm start`. Open **http://127.0.0.1:4173/brennerbase/** and keep the launcher running. This serves the included production build only on your computer.
 
-**Windows:** double-click **Start Brenner Atlas.cmd** in the project folder. It serves the included production build and opens **http://127.0.0.1:4173/brennerbase/**. Keep the launcher window open while using the app. You can also run `npm start` from the project folder.
+Use HTTP rather than opening `docs/index.html` as a `file://` URL. Browser modules and datasets require a local server; the HTML file includes launch instructions for that case.
 
-The app must be opened through an HTTP address. Opening `docs/index.html` directly as a `file://` URL cannot load the app modules and datasets. The file displays launch instructions instead of an unstyled page. Nothing is published when running the local server.
-
-Use Node 22.12+ in a supported LTS release.
+To develop, use Node 22.12+ in a supported LTS release:
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Open the address printed by Vite, normally **http://127.0.0.1:5173/**. The app includes an **All controls** guide. Sources, the surface profile, and the place guide remain available if 3D rendering fails.
+The development address is normally **http://127.0.0.1:5173/**. `npm run build` refreshes `docs/`; `npm start` previews that exact build under a repository subpath. Normal builds never download geographic data.
 
-```sh
-npm run build
-npm run preview
-```
-
-`npm run build` refreshes the generated `docs/` folder. For a repository-subpath preview of that exact folder, run `node scripts/serve-site.mjs` and open **http://127.0.0.1:4173/brennerbase/**.
-
-## Navigate at any scale
+## Fly and inspect
 
 | Input | Action |
 | --- | --- |
-| Left drag / one finger | Orbit around the current target |
-| Right drag / J L I K | Look around from the current camera position |
-| Wheel / pinch / zoom buttons | Move closer to or farther from the target |
-| Middle drag / two fingers | Pan |
-| W A S D / arrow keys | Fly horizontally; movement speed adapts to view distance |
-| Q / E | Descend / ascend, including through the terrain |
-| Shift | Boost movement speed |
-| Double click | Approach a surface or object under the pointer |
-| Space / Follow route | Start or pause continuous bird's-eye flight |
-| Home / End | Frame the Innsbruck / Fortezza endpoint |
-| Escape | Pause flight, or close an open information dialog |
+| Drag either mouse button / one finger | Look around from your current position |
+| F / Take flight | Capture the mouse for continuous steering |
+| W / S or up / down arrows | Fly forward / backward, following camera pitch |
+| A / D or left / right arrows | Strafe sideways |
+| Q / E | Descend / ascend |
+| Shift | Boost speed |
+| J L I K | Turn using the keyboard |
+| Wheel / zoom buttons | Move closer to or farther from the point ahead |
+| Middle drag | Translate sideways and vertically |
+| Double click | Approach the surface or feature under the pointer |
+| Space / Follow route | Start or pause continuous route following |
+| Home / End | Visit the Innsbruck / Fortezza endpoint |
+| Escape | Release the mouse and stop movement; close an open panel or dialog |
 
-Click the canvas first for keyboard controls. **Follow route** joins the mapped corridor and travels continuously; direction and speed are adjustable. It stops at either endpoint. Mouse/keyboard interaction takes manual control. Window focus loss, hidden tabs, and dialogs pause travel. On mobile, hold the directional and vertical buttons to move.
+Click the landscape to focus keyboard controls. Look up and press W to climb; look down to dive. Releasing movement keys brakes smoothly. Speed adapts near the ground and tunnel, with further adjustment in **Settings**. Focus loss, hidden tabs and information dialogs stop movement. There are no collisions, so you can pass through the ground. On a phone, drag to steer and hold the directional buttons to move.
 
-On phones, **Settings** expands the direction, speed, and terrain visibility controls. The landscape stays framed above the navigation panel. Selecting a feature returns to the model; tap its name above the scene to read its explanation.
+**Map & inspect** opens place shortcuts, 15 illustrative engineering systems, and a search of nearby buildings and trees by name or OSM ID. A selected feature is highlighted; its name opens the explanation and provenance. **Tunnel** approaches the nearest alignment, while **Fly inside a main tube** enters its complete interior with the same camera. Roofs cut away outside and close around you inside.
 
-**Approach tunnel** moves to the nearest underground alignment. **Look closer** frames a chosen tunnel system without leaving the world. Its source and uncertainty appear in the sidebar. Expand **Nearby buildings & trees** to search loaded surroundings by building name, OSM ID, or `tree`; clicking a visible object also inspects it. Clearing a selection restores the structure's normal appearance.
+The terrain becomes translucent along the corridor and along the viewing direction to the buried tubes. A close-range reveal exposes technical systems; Settings can reduce ground visibility further. The dark underground backdrop is a presentation aid, not geology. Shared links restore camera position, selection, visibility, speed and direction, always paused.
 
-Inspected underground systems are highlighted through surrounding structures so buried pipes remain visible, while their own surfaces still occlude one another correctly. Selected buildings and trees have an outline. Terrain visibility shows **Auto** at the default setting; lower values reduce the landscape further while retaining automatic transparency near the tunnel.
+## World and rendering
 
-The local terrain tiles blend their outer 350 m into the regional mesh. Buildings and roads follow those same triangles. Terrain is continuous between all six extracts, but actual buildings and trees are only available inside the documented local coverage. Underground sections use a 333 m representative pattern, with shafts approximately every kilometre and schematic access junctions. Their locations and equipment are illustrations, not engineering records.
+- 162 terrain/imagery cells cover 36 × 72 km. Native-source terrain streams around the camera, with a regional mesh behind it. The outer 150 m of each local cell blends to that common mesh; shared boundary samples remain present at every terrain detail level.
+- The corridor database contains 75,692 building footprints and 17,299 individually mapped tree records, plus roads, railway, waterways and woodland. Forest polygons also generate illustrative trees. Mapped scenery extends through the corridor, with incomplete coverage on the outer mountain tiles.
+- At most 16 terrain cells, four scenery cells and three detailed underground sections are retained. Stale requests are aborted and disposed assets release their geometry, materials and image textures.
+- Terrain triangle density changes with distance. Nearby facade instances refresh as you fly; repeated vegetation and fittings use instancing. Small underground fittings resolve near the camera. Rendering works on demand and pauses in hidden tabs.
+- Satellite textures, atmospheric sky, fog, nearby shadows and tunnel lighting provide context. This is a public-data reconstruction with procedural buildings and equipment, not photogrammetric game assets.
 
 ## Data and accuracy
 
-| Layer | Source | Display and limitations |
+| Layer | Source | Scope and limitations |
 | --- | --- | --- |
-| Corridor terrain | Copernicus GLO-30, AWS 2021 release | 193 × 385 grid, about 182 m spacing over 35 × 70 km |
-| Local terrain | Same two source tiles, N46/E011 and N47/E011 | Six 129 × 129 grids over 2.8 km squares; 21.875 m display spacing from approximately 30 m source data |
-| Main tubes | Eight connected OSM ways | Community-mapped horizontal alignments; source IDs retained |
-| Surface features | OSM extracts dated 26 December 2026 | 2,260 building footprints; 594 tree records; roads, rails, water, woodland; incomplete coverage |
-| Tunnel anatomy | Original representative geometry with BBT references | Educational systems and dimensions, not as-built equipment |
+| Terrain | Copernicus GLO-30, AWS 2021 release, N46/E011 and N47/E011 | Approximately 30 m source data; 31.25 m cell grid, whole-metre EGM2008 heights. Regional fallback about 182 m. Surface model, not bare-earth survey. |
+| Landscape imagery | EOxCloudless 2016, CC BY 4.0 | Modified Sentinel imagery from 2016/2017. Historical landscape, not current construction or individual facades. |
+| Main tubes | Connected OpenStreetMap ways | Mapped horizontal routes, not certified engineering alignment. |
+| Buildings and vegetation | OSM extracts acquired 26 December 2026 | Incomplete footprints and tags. Building ways are included; multipolygon relations are not assembled. Heights, roofs, facades and tree shapes may be inferred. |
+| Tunnel systems | Original geometry with BBT references | Representative rails, lining, slabs, walkways, cables, power, drainage, fire-water, lights, doors, passages, service tube, shafts, niches and access openings. |
 
-**This is an educational atlas, not a complete digital twin.** Terrain and mapped footprints are distinguished from illustrative geometry in the interface. An authorized engineering/BIM inventory is still required to show every actual pipe, opening, emergency facility, or installed asset. Repeated underground sections do not depict a specific construction lot or the actual installed equipment.
+**Tunnel heights and equipment are illustrative.** All tube points use a constant 790 m illustration level. Cross-passages repeat on a representative 333 m pattern; shafts occur every third section. The app supplies no engineering depth, cover or gradient measurements. The published 55 km project length differs from the mapped polyline endpoints.
 
-Tunnels use a constant illustrative 790 m level at every scale. No engineering vertical alignment or datum conversion is available, so the app provides no tunnel-depth, cover, gradient, or engineering-distance measurements. The profile samples surface height along the mapped western tube. The official 55 km project length differs from the displayed OSM polyline endpoints and is not a measurement of this drawing. Overview branch positions remain schematic.
+A complete inventory of actual pipes, openings and installed equipment requires authorized BIM files, verified vertical alignment and equipment schedules. Accurate individual house facades require licensed photogrammetry or local building models. Procedural geometry cannot replace those sources.
 
-Terrain heights are whole metres above EGM2008. Copernicus is a surface model, including vegetation/buildings, not a surveyed bare-earth model. Houses are placed on that surface and may have simplified foundations on slopes. Detail tiles cannot resolve individual curbs, rocks, or accurately geolocated portal structures. OSM building ways are included; multipolygon relations are not yet assembled. Tree species, canopies, and forest distributions are illustrative.
-
-See [dataset notices and reuse terms](public/data/NOTICE.md), [terrain provenance](public/data/terrain.json), [mapped tubes GeoJSON](public/data/osm-main-tubes.geojson), and [context manifest](public/data/context/manifest.json). OSM derivatives are distributed under ODbL 1.0. Copernicus elevation retains its own terms. Project facts link to BBT SE; this independent app is not affiliated with BBT SE.
+See [reuse terms](public/data/NOTICE.md), [world manifest](public/data/world/manifest.json), [terrain provenance](public/data/terrain.json), and [mapped tube GeoJSON](public/data/osm-main-tubes.geojson). OSM derivatives retain ODbL 1.0; imagery and elevation retain separate licenses. This independent educational app is not affiliated with BBT SE.
 
 ## Verify
 
@@ -85,51 +77,38 @@ npm run build
 npm run test:browser
 ```
 
-Browser tests require Playwright Chromium. On this Windows workspace:
+The browser suite uses the actual `docs/` build at `/brennerbase/`. It covers free flight, pointer lock, route traversal, streamed scenery, houses/trees, every technical system, sharing, retries, stale requests, graphics fallback, phone controls and automated accessibility checks.
+
+Install Playwright browsers for the local Windows workspace when needed:
 
 ```powershell
 $env:PLAYWRIGHT_BROWSERS_PATH = "$PWD\.cache\browsers"
 npx playwright install chromium firefox webkit
-npm run test:browser
 ```
 
-On CI, use `npx playwright install --with-deps chromium`. The test runner serves the production build at `/brennerbase/`, including real bundled assets. Unit checks cover coordinates, data integrity, real openings through lining, independent system visibility, and URL validation. Browser checks cover the unified scene, automatic detail, all 15 systems, six surface areas, individual houses/trees, shared close-up restoration, mouse/keyboard/touch movement, flight, failed assets/retry, stale requests, graphics fallback, and automated WCAG AA auditing.
-
-With the local production server running, `node scripts/check-world.mjs` and `node scripts/check-browsers.mjs` produce inspection reports and screenshots in `.cache/`. Firefox's local smoke test uses software rendering with the content sandbox disabled only in the test process. Automation and viewport emulation do not establish real-phone performance or actual Safari/iOS compatibility. See [release verification](RELEASE.md) for recorded results and limits.
+With `npm start` running, `node scripts/check-world.mjs` produces screenshots and rendering statistics. `node scripts/check-browsers.mjs` checks Firefox and WebKit; an optional `firefox` or `webkit` argument selects one engine. Reports go to ignored `.cache/`. Software rendering and viewport emulation do not establish hardware frame rates or actual Safari/iOS compatibility. Firefox's test process alone disables its content sandbox to enable local software WebGL.
 
 ## Reproduce the data
 
-Prepared assets are included. Normal builds do not download data. Regeneration is a separate, network-dependent operation:
+Prepared assets ship with the project. Network-dependent regeneration is separate:
 
 ```sh
 npm run data:fetch
 npm run data:prepare
 ```
 
-Acquisition scripts save raw OSM extracts under ignored `data/raw/`. Context acquisition reuses cached extracts; intentionally replace those cache files when refreshing. Preparation reads native Copernicus COG windows, projects EPSG:4326 to EPSG:32632, bilinearly samples terrain, joins the mapped tube ways by shared node IDs, and produces local files. The route step first restores curated landmarks/illustrative branches, then replaces main-tube geometry with the connected mapped routes. If acquisition or joining fails, do not release partial regenerated assets.
+To refresh only open-world assets from existing route/regional metadata, run `npm run data:world`. This prepares native Copernicus windows, downloads the CC BY 4.0 `s2cloudless` WMS layer and OSM corridor strips, and creates the route transparency mask.
 
-`data:terrain`, `data:route`, and `data:context` can run separately. The last two require acquired OSM extracts. After changing route or terrain, regenerate the fallback with `node scripts/prepare-poster.mjs`. Review source dates, counts, attribution, and tests after refreshing data.
+Raw inputs are cached under ignored `data/raw/`; imagery already in `public/data/world/` is reused. Intentionally replace those inputs when refreshing, review source dates and attribution, then run tests and rebuild. Do not release partial regenerated datasets after an acquisition failure.
 
-Overview coordinates are kilometres (+x east, +z south, +y up); detail coordinates are metres. Context JSON records the UTM origin and terrain format. Elevation binaries are explicit little-endian uint16, north-to-south rows. No runtime secrets are embedded in the site.
+World coordinates are kilometres (+x east, +z south, +y up), with EPSG:32632 origin recorded in the manifest. Context coordinates are local metres. Elevation files are little-endian uint16, north-to-south rows. Per-cell imagery uses geographic corner UV interpolation. Legacy six-area context extracts remain distributed for provenance and regression checks, but the world renderer uses `data/world/`.
 
-## GitHub Pages: publish the docs folder
+## GitHub Pages
 
-The site is already built in `docs/`, including HTML, CSS, JavaScript, elevation files, map extracts, attribution, and `.nojekyll`. GitHub serves these files directly. The `.nojekyll` marker skips Jekyll processing. Node and npm are needed only to make changes and rebuild locally.
+1. Commit and push source files **and the entire `docs/` folder**.
+2. In repository **Settings → Pages**, choose **Deploy from a branch**.
+3. Select your branch and **/docs**, then save.
 
-1. Commit and push the source files **and the entire `docs/` folder** to your GitHub repository.
-2. Open **Settings → Pages**.
-3. Set **Source** to **Deploy from a branch**.
-4. Select your branch (normally **main**) and the **/docs** folder, then **Save**.
+GitHub serves the included files; `.nojekyll` skips Jekyll processing. The `/docs` name is not part of the public URL. Relative asset URLs work under a repository name or custom domain; shared state uses the hash and needs no rewrites.
 
-The site will be available at `https://<owner>.github.io/<repository>/`. The `/docs` folder name is not part of that public URL. See [GitHub's branch publishing instructions](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site).
-
-After changing source code or prepared data, run:
-
-```sh
-npm run build
-npm run test:browser
-```
-
-Commit the regenerated `docs/` files alongside those source changes and push again. The build replaces the contents of `docs/`, so edit source in `src/`, `index.html`, and `public/`. Put extra static files, such as a future `CNAME`, in `public/` so they survive a rebuild.
-
-Asset URLs are relative, so the same folder works under different repository names, a user/organization Pages site, or a custom domain. Shared-view state uses the URL hash and needs no server rewrites. The old local `dist/` output, dependency caches, and raw acquisition data are ignored by Git; they are not needed for publishing.
+After edits, run `npm run build` and `npm run test:browser`, then include regenerated `docs/` alongside source changes. Edit `src/`, `index.html` and `public/`; the build replaces `docs/`. Put extra static files such as a future `CNAME` in `public/`. `dist/`, caches and raw downloads are not needed for publication.

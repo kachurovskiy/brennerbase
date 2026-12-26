@@ -1,0 +1,124 @@
+import * as THREE from 'three';
+import {SurfaceModel} from '../detail/surface-model';
+import {disposeObject} from '../detail/geometry';
+import type {SurfaceData,PickInfo} from '../detail/types';
+import type {Point} from '../data/types';
+import type {Feature,FeatureSelection} from './surroundings';
+
+export interface WorldCell {id:string;name:string;center:Point;terrain:string;image:string;context:string;uvCorners:number[][];buildings:number;mappedTrees:number;forestPolygons:number}
+export interface WorldManifest {size:number;tileSizeM:number;tiles:WorldCell[];places:{id:string;name:string;center:Point}[];counts:{buildings:number;mappedTrees:number};overview:{image:string;uvCorners:number[][]}}
+export function terrainIndices(size:number,step:number){
+  const index:number[]=[],at=(x:number,z:number)=>z*size+x;
+  for(let z=0;z<size-1;z+=step)for(let x=0;x<size-1;x+=step){
+    if(step===1||(x>0&&z>0&&x+step<size-1&&z+step<size-1)){index.push(at(x,z),at(x,z+step),at(x+step,z),at(x+step,z),at(x,z+step),at(x+step,z+step));continue;}
+    // Keep every edge sample at all detail levels, preventing cracks between cells.
+    const ring:number[]=[];
+    for(let i=0;i<step;i+=z===0?1:step)ring.push(at(x+i,z));
+    for(let i=0;i<step;i+=x+step===size-1?1:step)ring.push(at(x+step,z+i));
+    for(let i=0;i<step;i+=z+step===size-1?1:step)ring.push(at(x+step-i,z+step));
+    for(let i=0;i<step;i+=x===0?1:step)ring.push(at(x,z+step-i));
+    const center=at(x+step/2,z+step/2);for(let i=0;i<ring.length;i++)index.push(center,ring[(i+1)%ring.length],ring[i]);
+  }
+  return new THREE.BufferAttribute(new Uint32Array(index),1);
+}
+interface Tile {cell:WorldCell;mesh:THREE.Mesh;heights:Float32Array;texture?:THREE.Texture;model?:SurfaceModel;contextPending?:AbortController}
+export function drapeUV(geometry:THREE.BufferGeometry,corners:number[][]){
+  const uv=geometry.getAttribute('uv');for(let i=0;i<uv.count;i++){const u=uv.getX(i),v=1-uv.getY(i);uv.setXY(i,THREE.MathUtils.lerp(THREE.MathUtils.lerp(corners[0][0],corners[1][0],u),THREE.MathUtils.lerp(corners[2][0],corners[3][0],u),v),THREE.MathUtils.lerp(THREE.MathUtils.lerp(corners[0][1],corners[1][1],u),THREE.MathUtils.lerp(corners[2][1],corners[3][1],u),v));}uv.needsUpdate=true;
+}
+export async function landscapeTexture(url:string,signal:AbortSignal){
+  const response=await fetch(url,{signal});if(!response.ok)throw new Error('Imagery unavailable');
+  const bitmap=await createImageBitmap(await response.blob(),{imageOrientation:'flipY'}),texture=new THREE.Texture(bitmap);texture.colorSpace=THREE.SRGBColorSpace;texture.anisotropy=8;texture.needsUpdate=true;return texture;
+}
+function releaseTexture(texture?:THREE.Texture){if(texture){(texture.image as ImageBitmap)?.close?.();texture.dispose();}}
+
+/** Fixed world cells stream around the bird, independent of named places and camera mode. */
+export class WorldTiles {
+  readonly root=new THREE.Group();readonly holes={value:Array.from({length:16},()=>new THREE.Vector3(1e6,1e6,0))};
+  readonly ready:Promise<void>;manifest?:WorldManifest;
+  private tiles=new Map<string,Tile>();private pending=new Map<string,AbortController>();private failed=new Set<string>();private wanted=new Set<string>();
+  private abort=new AbortController();private disposed=false;private statusText='';private tick=0;private lastCamera=new THREE.Vector3();
+  private lodIndices=new Map<number,THREE.BufferAttribute>();
+  constructor(private ground:(p:Point)=>number,private wake:()=>void,private onStatus:(message:string)=>void,private onFeatures:()=>void,private configure:(mesh:THREE.Mesh)=>void){
+    this.root.name='streamed-world';this.ready=this.loadManifest();
+  }
+  private async loadManifest(){try{const r=await fetch(`${import.meta.env.BASE_URL}data/world/manifest.json`,{signal:this.abort.signal});if(!r.ok)throw new Error();this.manifest=await r.json();this.wake();}catch{if(!this.disposed)this.status('Detailed landscape unavailable · regional terrain remains usable');}}
+  update(camera:THREE.Vector3,target:THREE.Vector3,_range:number){
+    if(!this.manifest)return;this.lastCamera.copy(camera);this.tick++;
+    const distance=(c:WorldCell)=>Math.hypot(c.center.x-camera.x,c.center.z-camera.z);
+    const nearby=this.manifest.tiles.filter(c=>distance(c)<10).sort((a,b)=>distance(a)-distance(b)).slice(0,16);
+    this.wanted=new Set(nearby.map(c=>c.id));
+    for(const[id,tile]of this.tiles)if(!this.wanted.has(id)){this.remove(tile);this.tiles.delete(id);}
+    for(const[id,pending]of this.pending)if(!this.wanted.has(id)){pending.abort();this.pending.delete(id);}
+    for(const cell of nearby){if(this.pending.size>=4)break;if(!this.tiles.has(cell.id)&&!this.failed.has(cell.id)&&!this.pending.has(cell.id))void this.load(cell);}
+    const local=nearby.filter(c=>distance(c)<5).slice(0,4),contextWanted=new Set(local.map(c=>c.id));
+    for(const tile of this.tiles.values()){
+      const distanceToCell=distance(tile.cell),step=distanceToCell<3?1:distanceToCell<6?2:4;
+      if(tile.mesh.userData.step!==step){if(!this.lodIndices.has(step))this.lodIndices.set(step,terrainIndices(this.manifest.size,step));tile.mesh.geometry.setIndex(this.lodIndices.get(step)!);tile.mesh.userData.step=step;}
+      if(tile.mesh.visible&&contextWanted.has(tile.cell.id)&&!tile.model&&!tile.contextPending&&!this.failed.has('context-'+tile.cell.id))void this.loadContext(tile);
+      if(!contextWanted.has(tile.cell.id)&&tile.model){this.root.remove(tile.model.root);disposeObject(tile.model.root);tile.model=undefined;this.onFeatures();}
+      if(!contextWanted.has(tile.cell.id))tile.contextPending?.abort();
+      if(tile.model?.root.visible)tile.model.updateDetail((camera.x-tile.cell.center.x)*1000,(camera.z-tile.cell.center.z)*1000);
+    }
+    let i=0;for(const tile of this.tiles.values())if(tile.mesh.visible)this.holes.value[i++].set(tile.cell.center.x,tile.cell.center.z,this.manifest.tileSizeM/2000);
+    while(i<16)this.holes.value[i++].set(1e6,1e6,0);
+    const contexts=[...this.tiles.values()].filter(t=>t.model).length;
+    this.status(this.pending.size?`Streaming landscape · ${this.tiles.size} cells ready`:this.failed.size?'Some scenery unavailable · retry from the map':`${this.tiles.size} terrain cells · ${contexts} scenery cells · satellite landscape`);
+  }
+  private async load(cell:WorldCell){
+    const abort=new AbortController();this.pending.set(cell.id,abort);
+    try{
+      const signal=AbortSignal.any([abort.signal,AbortSignal.timeout(25000)]),response=await fetch(`${import.meta.env.BASE_URL}data/world/${cell.terrain}`,{signal});if(!response.ok)throw new Error('Missing elevation');
+      const buffer=await response.arrayBuffer(),{size,tileSizeM}=this.manifest!;if(buffer.byteLength!==size*size*2)throw new Error('Incomplete elevation');
+      if(this.disposed||abort.signal.aborted||!this.wanted.has(cell.id))return;
+      const view=new DataView(buffer),heights=new Float32Array(size*size),geometry=new THREE.PlaneGeometry(tileSizeM/1000,tileSizeM/1000,size-1,size-1);geometry.rotateX(-Math.PI/2);
+      const position=geometry.getAttribute('position');
+      for(let j=0;j<position.count;j++){
+        const x=position.getX(j),z=position.getZ(j),edge=tileSizeM/2000-Math.max(Math.abs(x),Math.abs(z));
+        const coarse=this.ground({x:x+cell.center.x,z:z+cell.center.z})*1000,h=THREE.MathUtils.lerp(coarse,view.getUint16(j*2,true),THREE.MathUtils.smoothstep(edge,0,.15));heights[j]=h;position.setY(j,h/1000);
+      }
+      geometry.computeVertexNormals();drapeUV(geometry,cell.uvCorners);
+      const material=new THREE.MeshStandardMaterial({color:'#b8bca7',roughness:1,side:THREE.DoubleSide}),mesh=new THREE.Mesh(geometry,material);mesh.position.set(cell.center.x,0,cell.center.z);mesh.receiveShadow=true;this.configure(mesh);mesh.userData.worldCell=cell.id;
+      const tile:Tile={cell,mesh,heights};mesh.visible=false;this.tiles.set(cell.id,tile);this.root.add(mesh);this.wake();
+      try{
+        const texture=await landscapeTexture(`${import.meta.env.BASE_URL}data/world/${cell.image}`,signal);
+        if(this.disposed||abort.signal.aborted||this.tiles.get(cell.id)!==tile){releaseTexture(texture);return;}
+        tile.texture=texture;material.map=texture;material.color.set('#ffffff');material.needsUpdate=true;mesh.visible=true;
+      }catch{if(!abort.signal.aborted)this.failed.add('image-'+cell.id);}
+    }catch{if(!abort.signal.aborted)this.failed.add(cell.id);}
+    finally{if(this.pending.get(cell.id)===abort)this.pending.delete(cell.id);if(!this.disposed)this.wake();}
+  }
+  private sample(tile:Tile,x:number,z:number){
+    const{size,tileSizeM}=this.manifest!,half=tileSizeM/2,col=THREE.MathUtils.clamp((x+half)/tileSizeM*(size-1),0,size-1),row=THREE.MathUtils.clamp((z+half)/tileSizeM*(size-1),0,size-1),c=Math.min(size-2,Math.floor(col)),r=Math.min(size-2,Math.floor(row)),a=col-c,b=row-r,h=tile.heights;
+    const nw=h[r*size+c],ne=h[r*size+c+1],sw=h[(r+1)*size+c],se=h[(r+1)*size+c+1];return a+b<=1?nw+a*(ne-nw)+b*(sw-nw):se+(1-a)*(sw-se)+(1-b)*(ne-se);
+  }
+  private async loadContext(tile:Tile){
+    const abort=new AbortController();tile.contextPending=abort;
+    try{
+      const r=await fetch(`${import.meta.env.BASE_URL}data/world/${tile.cell.context}`,{signal:abort.signal});if(!r.ok)throw new Error('Missing context');const data:SurfaceData=await r.json();
+      // Yield before CPU geometry work so loading feedback can paint.
+      await new Promise(resolve=>setTimeout(resolve,16));if(this.disposed||abort.signal.aborted||this.tiles.get(tile.cell.id)!==tile)return;
+      const detailAt={x:(this.lastCamera.x-tile.cell.center.x)*1000,z:(this.lastCamera.z-tile.cell.center.z)*1000};
+      const model=new SurfaceModel(data,new Uint16Array(),{terrain:false,elevation:(x,z)=>this.sample(tile,x,z)-data.baseElevation,detailAt});
+      model.root.scale.setScalar(.001);model.root.position.set(tile.cell.center.x,data.baseElevation/1000,tile.cell.center.z);model.root.traverse(o=>{o.userData.area=tile.cell.id;if(o instanceof THREE.Mesh){o.castShadow=true;o.receiveShadow=true;}});
+      tile.model=model;this.root.add(model.root);this.onFeatures();
+    }catch{if(!abort.signal.aborted)this.failed.add('context-'+tile.cell.id);}
+    finally{tile.contextPending=undefined;if(!this.disposed)this.wake();}
+  }
+  elevation(p:Point){const tile=[...this.tiles.values()].find(t=>Math.abs(p.x-t.cell.center.x)<2&&Math.abs(p.z-t.cell.center.z)<2);return tile?this.sample(tile,(p.x-tile.cell.center.x)*1000,(p.z-tile.cell.center.z)*1000)/1000:this.ground(p);}
+  features(query=''):Feature[]{const text=query.trim().toLowerCase(),results:Feature[]=[];for(const[area,{model}]of this.tiles){if(!model)continue;model.data.buildings.forEach((b,i)=>{const name=b.name||`Building ${b.id}`;if(!text||`${name} ${b.id} ${b.type}`.toLowerCase().includes(text))results.push({area,id:`building-${i}`,name});});for(let i=0;i<model.treeCount;i++){const name=`Tree ${i+1} · ${model.data.name}`;if(!text||name.toLowerCase().includes(text))results.push({area,id:`tree-${i}`,name});}}return results;}
+  select(area:string,id:string):FeatureSelection|undefined{
+    const tile=this.tiles.get(area),model=tile?.model;if(!model||!tile)return;const index=Number(id.split('-')[1]),tree=id.startsWith('tree-');if(!Number.isInteger(index)||index<0||index>=(tree?model.treeCount:model.data.buildings.length))return;
+    this.clearSelection();const info=tree?model.selectTree(index):model.selectBuilding(index),point=tree?model.treeCenter(index):model.buildingCenter(index);model.root.updateWorldMatrix(true,true);model.root.localToWorld(point);this.wake();return{info,point,area};
+  }
+  pick(hit:THREE.Intersection){const area=hit.object.userData.area,model=this.tiles.get(area)?.model;if(!model)return;const info:PickInfo|null=model.pick(hit);if(info)return this.select(area,info.id);}
+  clearSelection(){this.tiles.forEach(t=>t.model?.clearSelection());}
+  contains(p:Point){return[...this.tiles.values()].some(t=>t.mesh.visible&&Math.abs(p.x-t.cell.center.x)<2&&Math.abs(p.z-t.cell.center.z)<2);}
+  centerFor(id:string){return this.manifest?.places.find(p=>p.id===id)?.center;}
+  get count(){return this.tiles.size;}get ids(){return[...this.tiles.values()].filter(t=>t.model).map(t=>t.cell.id);}
+  get contextCount(){return[...this.tiles.values()].filter(t=>t.model).length;}
+  setUnderground(inside:boolean){for(const tile of this.tiles.values())if(tile.model)tile.model.root.visible=!inside;}
+  retry(){this.failed.clear();for(const[id,tile]of this.tiles)if(!tile.texture){this.remove(tile);this.tiles.delete(id);}if(!this.manifest)void this.loadManifest();this.wake();}
+  private status(text:string){if(text!==this.statusText){this.statusText=text;this.onStatus(text);}}
+  private remove(tile:Tile){tile.contextPending?.abort();this.root.remove(tile.mesh);disposeObject(tile.mesh);releaseTexture(tile.texture);if(tile.model){this.root.remove(tile.model.root);disposeObject(tile.model.root);}this.onFeatures();}
+  dispose(){this.disposed=true;this.abort.abort();this.pending.forEach(p=>p.abort());this.tiles.forEach(t=>this.remove(t));this.tiles.clear();this.root.clear();}
+}
