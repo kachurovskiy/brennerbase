@@ -1,0 +1,36 @@
+{
+  "name": "brenner-atlas",
+  "private": true,
+  "version": "0.4.1",
+  "type": "module",
+  "scripts": {
+    "start": "node scripts/start-local.mjs",
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "data:fetch": "node scripts/fetch-osm.mjs && node scripts/fetch-context.mjs",
+    "data:prepare": "npm run data:terrain && npm run data:route && npm run data:context && node scripts/prepare-poster.mjs",
+    "data:terrain": "node scripts/prepare-data.mjs",
+    "data:route": "node scripts/prepare-route.mjs && node scripts/prepare-mapped-route.mjs",
+    "data:context": "node scripts/prepare-context.mjs",
+    "test": "vitest run",
+    "test:browser": "node scripts/run-browser-tests.mjs"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "dependencies": {
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^22.20.8",
+    "@types/three": "^0.188.0",
+    "geotiff": "^3.0.5",
+    "proj4": "^2.23.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

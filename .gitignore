@@ -1,0 +1,8 @@
+node_modules/
+dist/
+# docs/ is the generated GitHub Pages site. Include it in commits.
+.cache/
+data/raw/
+test-results/
+playwright-report/
+*.log

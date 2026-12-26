@@ -1,0 +1,40 @@
+{
+  "width": 193,
+  "height": 385,
+  "bounds": {
+    "minX": -17500,
+    "maxX": 17500,
+    "minY": -37000,
+    "maxY": 33000
+  },
+  "origin": [
+    689988.8266224745,
+    5210419.959194612
+  ],
+  "horizontalCrs": "EPSG:32632",
+  "verticalCrs": "EGM2008 (EPSG:3855)",
+  "format": "uint16-le",
+  "units": "metres",
+  "rowOrder": "north-to-south",
+  "minimum": 542,
+  "maximum": 3481,
+  "gridSpacingM": [
+    182.29166666666666,
+    182.29166666666666
+  ],
+  "preparedAt": "2026-12-26T12:38:51.544Z",
+  "sources": [
+    {
+      "url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N46_00_E011_00_DEM/Copernicus_DSM_COG_10_N46_00_E011_00_DEM.tif",
+      "dataset": "Copernicus GLO-30, AWS 2021 release",
+      "tile": "Copernicus_DSM_COG_10_N46_00_E011_00_DEM"
+    },
+    {
+      "url": "https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N47_00_E011_00_DEM/Copernicus_DSM_COG_10_N47_00_E011_00_DEM.tif",
+      "dataset": "Copernicus GLO-30, AWS 2021 release",
+      "tile": "Copernicus_DSM_COG_10_N47_00_E011_00_DEM"
+    }
+  ],
+  "method": "Native-resolution COG window, bilinear resampling on a UTM 32N grid, rounded to whole metres.",
+  "notice": "Surface model, including vegetation and buildings. Display grid is approximately 182 m; source spacing is approximately 30 m."
+}

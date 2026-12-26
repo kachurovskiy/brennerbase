@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#101a21" />
+    <meta name="description" content="Explore the Brenner Base Tunnel in 3D: Alpine terrain, mapped alignments and buildings, plus an illustrative tunnel anatomy with inspectable pipes, shafts and railway systems." />
+    <title>Brenner Atlas — Beneath the Alps</title>
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <script>if(location.protocol==='file:')document.documentElement.classList.add('local-file');</script>
+    <style>#local-file-notice{display:none}html.local-file{color:#e8ede8;background:#101a21;font:16px/1.7 system-ui,sans-serif}html.local-file body{margin:0}html.local-file body>:not(#local-file-notice){display:none!important}html.local-file #local-file-notice{max-width:640px;margin:10vh auto;padding:32px;display:block}#local-file-notice h1{margin:0 0 24px;font:42px/1.15 Georgia,serif}#local-file-notice p{color:#b8caca;margin:18px 0}#local-file-notice code{color:#e8ede8;background:#20323c;border-radius:4px;padding:3px 7px}#local-file-notice .local-open{color:#142c28;background:#c6d9a8;border-radius:5px;padding:12px 20px;font-weight:600;text-decoration:none;display:inline-block}#local-file-notice .local-open:focus-visible{outline-offset:4px;outline:3px solid #65dce5}</style>
+    <script type="module" crossorigin src="./assets/index-BKB7SuWo.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-By-pEKvI.css">
+  </head>
+  <body>
+    <section id="local-file-notice" aria-labelledby="local-file-title">
+      <h1 id="local-file-title">Open Brenner Atlas locally.</h1>
+      <p>This app loads its 3D code and map files through a local web server. Opening <code>index.html</code> directly with <code>file://</code> prevents the browser from loading those files.</p>
+      <p>In the project folder, double-click <strong>Start Brenner Atlas.cmd</strong>. It starts the local server and opens the app in your browser. Keep its window open while exploring.</p>
+      <p>Or open a terminal in the project folder and run <code>npm start</code>.</p>
+      <a class="local-open" href="http://127.0.0.1:4173/brennerbase/">Open the local app</a>
+      <p>The app stays on this computer. Nothing is published or uploaded.</p>
+    </section>
+    <a class="skip-link" href="#places">Skip to the places</a>
+    <svg class="icon-library" aria-hidden="true"><defs>
+      <symbol id="i-mountain" viewBox="0 0 24 24"><path d="m2 19 7-13 4 7 3-5 6 11H2Z"/><path d="m6.8 10 2.2 2 2.1-2"/></symbol>
+      <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+      <symbol id="i-reset" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+      <symbol id="i-link" viewBox="0 0 24 24"><path d="m10 14 4-4M8 16l-2 2a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m4 8a4 4 0 0 0 6 0l4-4a4 4 0 0 0-6-6l-2 2" transform="translate(2 0) scale(.85 1)"/></symbol>
+      <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 10 6-10 6L2 9l10-6Zm-10 11 10 6 10-6"/></symbol>
+      <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v1"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+      <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    </defs></svg>
+
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="Brenner Atlas, reset view"><span class="brand-mark"><svg><use href="#i-mountain"/></svg></span><span>BRENNER<span class="brand-light"> ATLAS</span><small>AN UNDERGROUND PERSPECTIVE</small></span></a>
+      <nav aria-label="Main navigation"><span class="nav-active">Explore</span><button id="project-button">The project</button><button id="sources-button">Sources <span aria-hidden="true">↗</span></button></nav>
+      <button class="share-button" id="share-button" aria-label="Share view"><svg aria-hidden="true"><use href="#i-link"/></svg><span>Share view</span></button>
+    </header>
+
+    <main class="workspace">
+      <aside class="sidebar">
+        <div class="intro"><p class="eyebrow"><span></span> AUSTRIA ↔ ITALY</p><h1>Beneath <br/>the Alps.</h1><p class="intro-copy">One landscape. Above and below.<br/>Fly from the Alpine valleys to the systems inside the tunnel.</p></div>
+        <div class="key-figures"><div><strong>55<span> km</span></strong><span>BASE TUNNEL</span></div><div><strong>2</strong><span>COUNTRIES CONNECTED</span></div></div>
+        <div class="places-heading"><h2 id="places">Along the corridor</h2><span>01 — 06</span></div>
+        <ol class="place-list" id="place-list"></ol>
+        <section class="world-inspector" aria-label="Feature inspector">
+          <div class="inspector-heading"><h2>Look closer</h2><button id="clear-inspection" aria-label="Clear feature selection">×</button></div>
+          <label for="component-select">Tunnel systems <span>Illustrative</span></label>
+          <select id="component-select"><option value="">Choose a system to approach…</option></select>
+          <div id="inspection-info" hidden><p class="eyebrow" id="inspection-kind"></p><h3 id="inspection-name"></h3><p id="inspection-description"></p><p id="inspection-evidence"></p><a id="inspection-source" target="_blank" rel="noopener noreferrer">Source reference ↗</a></div>
+          <details class="nearby-features"><summary>Nearby buildings & trees</summary><label class="sr-only" for="feature-search">Find a nearby building or tree</label><input id="feature-search" type="search" placeholder="Name, building ID, or tree"/><p id="feature-count">Approach a place to load its surroundings.</p><div id="feature-list"></div><button id="retry-details">Retry details</button></details>
+        </section>
+        <p class="sidebar-note">An independent educational atlas. <br/>Mapped routes. Illustrative engineering.</p>
+      </aside>
+
+      <section class="explorer" aria-label="Brenner terrain explorer">
+        <div class="stage-wrap">
+          <div class="stage" id="stage">
+            <img class="terrain-poster" src="./images/terrain-poster.svg" alt="Static relief illustration of the Brenner corridor using Copernicus elevation data." />
+          </div>
+          <div class="scene-toolbar">
+            <div class="scene-caption"><span class="status-dot"></span><span>ONE CONTINUOUS LANDSCAPE<small>Mapped alignments · illustrative underground</small></span></div>
+            <div class="scene-actions"><button id="approach-tunnel">Approach tunnel <span aria-hidden="true">↘</span></button><button id="flight-play" aria-pressed="false" disabled>Follow route <span aria-hidden="true">→</span></button></div>
+          </div>
+          <div id="load-status" class="load-status" role="status"><span class="loader"></span>Preparing the Alpine landscape…</div>
+          <div id="fallback" class="fallback" hidden><strong>The 3D view is unavailable.</strong><p>The static landscape and place guide are still available.</p><button id="retry-button">Try again</button></div>
+          <div class="scene-tools" role="group" aria-label="Camera controls"><button id="zoom-in" title="Zoom in" aria-label="Zoom in"><svg><use href="#i-plus"/></svg></button><button id="zoom-out" title="Zoom out" aria-label="Zoom out"><svg><use href="#i-minus"/></svg></button><span></span><button id="reset-view" title="Reset camera" aria-label="Reset camera"><svg><use href="#i-reset"/></svg></button></div>
+          <div class="compass" aria-label="North direction"><span>N</span><svg id="north-arrow" viewBox="0 0 30 30" aria-hidden="true"><path d="m15 3 6 23-6-5-6 5Z"/><path d="M15 3v18"/></svg></div>
+
+          <section class="selection-card" aria-label="Selected place" aria-live="polite">
+            <button id="toggle-place" class="place-expand" aria-expanded="false" aria-controls="place-description" aria-label="Show place description"><svg><use href="#i-info"/></svg></button>
+            <p class="eyebrow" id="place-category">ACROSS THE ALPS</p><h2 id="place-name">Brenner / Brennero</h2><p id="place-description"></p>
+            <div class="selection-footer"><span id="place-country">Austria / Italy</span><button id="focus-place">Locate <svg><use href="#i-arrow"/></svg></button></div>
+          </section>
+
+          <div class="lod-readout"><span class="status-dot"></span><strong id="lod-level">Alpine corridor</strong><span id="view-range">Automatic detail</span></div>
+          <button id="selection-peek" class="selection-peek" hidden><span><small>SELECTED FEATURE</small><strong id="peek-name"></strong></span><svg aria-hidden="true"><use href="#i-info"/></svg></button>
+          <section id="flight-panel" class="flight-panel" aria-label="Continuous navigation">
+            <div class="flight-top"><span id="flight-status">Explore freely</span><span id="flight-detail-status">Zoom in to explore the details</span><button id="navigation-settings" aria-expanded="false" aria-controls="flight-settings">Settings</button></div>
+            <div class="flight-route"><button id="flight-start" title="Go to the Innsbruck end">Innsbruck</button><input id="flight-progress" type="range" min="0" max="1000" value="0" aria-label="Flight position along the route"/><output id="flight-percent" for="flight-progress">0%</output><button id="flight-end" title="Go to the Fortezza end">Fortezza</button></div>
+            <div id="flight-settings" class="flight-controls"><button id="flight-reverse" aria-label="Reverse following direction">Southbound ↓</button><label for="flight-speed">Flight speed <output id="flight-speed-value" for="flight-speed">1.0×</output><input id="flight-speed" type="range" min=".15" max="1.8" step=".05" value=".6"/></label><label for="terrain-opacity">Terrain visibility <output id="terrain-output" for="terrain-opacity">Auto</output><input id="terrain-opacity" type="range" min="0" max="100" step="1" value="100" title="Adjust landscape visibility. The terrain also clears automatically near the tunnel."/></label></div>
+            <div class="flight-touch" role="group" aria-label="Touch flight controls"><button data-flight-key="KeyA" aria-label="Fly left">←</button><button data-flight-key="KeyW" aria-label="Fly forward">↑</button><button data-flight-key="KeyS" aria-label="Fly backward">↓</button><button data-flight-key="KeyD" aria-label="Fly right">→</button><button data-flight-key="KeyQ" aria-label="Descend">−</button><button data-flight-key="KeyE" aria-label="Ascend">+</button></div>
+          </section>
+        </div>
+
+        <div class="navigation-help"><span>Drag to orbit · Right drag to look · Wheel to zoom</span><span><kbd>W A S D</kbd> fly · <kbd>Q E</kbd> down / up · <kbd>Shift</kbd> boost</span><button id="controls-button">All controls</button></div>
+        <section class="profile" aria-label="Surface elevation profile">
+          <div class="profile-heading"><div><h2>The landscape above</h2><span>Surface along the mapped western tube</span></div><output id="height-output" for="profile-position">— m <small>EGM2008</small></output></div>
+          <div class="profile-chart" id="profile-chart"><svg id="profile-svg" viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"></svg><div class="profile-axis" aria-hidden="true"><span>3,000 m</span><span>1,500 m</span></div><input id="profile-position" aria-label="Position along the mapped western tube" type="range" min="0" max="1000" value="500"/></div>
+          <div class="profile-caption"><span>INNSBRUCK</span><span>Terrain samples ≈182 m · tunnel heights schematic</span><span>FORTEZZA</span></div>
+        </section>
+      </section>
+    </main>
+    <footer class="footer"><span><span class="status-dot"></span> AN INDEPENDENT ATLAS <span class="footer-separator">/</span> Illustrated engineering</span><span><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a><button id="credits-button">Copernicus <span>·</span> Data & credits <span aria-hidden="true">↗</span></button></span></footer>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <dialog id="sources-dialog" aria-labelledby="sources-title"><div class="dialog-header"><p class="eyebrow">A NOTE ON ACCURACY</p><button class="close-dialog" aria-label="Close sources"><svg><use href="#i-close"/></svg></button></div><h2 id="sources-title">A landscape with sources.</h2><p>Measured surface elevation and community-mapped geometry meet clearly labeled illustrative engineering models.</p>
+      <div class="source-entry"><span class="source-number">01</span><div><h3>Real Alpine terrain</h3><p>Copernicus GLO-30, AWS 2021 release. A roughly 182 m regional grid blends into local 21.875 m display grids around six places; their source resolution remains approximately 30 m. Heights refer to EGM2008; the surface includes vegetation and buildings.</p><a href="https://registry.opendata.aws/copernicus-dem/" target="_blank" rel="noopener noreferrer">Dataset and access ↗</a></div></div>
+      <div class="source-entry"><span class="source-number">02</span><div><h3>Mapped routes and surroundings</h3><p>Both main-tube alignments are connected OpenStreetMap ways. Local extracts contain 2,260 building footprints and 594 mapped trees around six locations. Building volumes, untagged heights, roofs, and additional woodland trees are illustrative. Data snapshot: 26 December 2026.</p><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors · ODbL ↗</a><a href="./data/osm-main-tubes.geojson" download>Download mapped main tubes ↓</a><a href="./data/context/manifest.json" download>Surroundings dataset index ↓</a></div></div>
+      <div class="source-entry"><span class="source-number">03</span><div><h3>Illustrative engineering</h3><p>Main tubes use a constant 790 m illustration level, not a verified vertical profile. Secondary connections and facility positions remain approximate. Repeated tunnel sections show representative systems, pipes, openings and equipment along the corridor, not every installed object. Cross-passage and shaft positions are illustrative. No depth or rock-cover measurements are provided. This independent atlas is not affiliated with BBT SE.</p><a href="https://www.bbt-se.com/en/brenner-base-tunnel/project-overview/" target="_blank" rel="noopener noreferrer">BBT SE project reference ↗</a><a href="./data/terrain.json" download>Terrain provenance ↓</a><a href="./data/NOTICE.md" download>Dataset notices ↓</a></div></div>
+      <p class="legal-credit">Produced using Copernicus WorldDEM-30 © DLR e.V. 2010–2014 and © Airbus Defence and Space GmbH 2014–2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30.</p><a href="https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM" target="_blank" rel="noopener noreferrer">Copernicus license and citation terms ↗</a>
+    </dialog>
+    <dialog id="project-dialog" aria-labelledby="project-title"><div class="dialog-header"><p class="eyebrow">CONNECTING ACROSS THE ALPS</p><button class="close-dialog" aria-label="Close project information"><svg><use href="#i-close"/></svg></button></div><h2 id="project-title">A railway beneath<br/>the mountain divide.</h2><p>The Brenner Base Tunnel links Innsbruck in Austria with Fortezza in Italy. The 55 km base tunnel and the connection to the existing Innsbruck bypass form a 64 km underground rail link.</p><p>Two single-track main tubes carry trains in opposite directions. A smaller tunnel between and below them supports exploration and construction, and later drainage and maintenance. Cross-passages connect the main tubes.</p><p>Explore with one continuous camera: orbit, zoom, fly above the valleys, or descend to the underground structures. Nearby buildings and tunnel systems appear automatically. Terrain transparency reveals what is beneath the landscape. All geometry uses a consistent scale; underground heights and equipment are illustrative.</p><a href="https://www.bbt-se.com/en/brenner-base-tunnel/project-overview/" target="_blank" rel="noopener noreferrer">Read the official BBT SE overview ↗</a></dialog>
+    <dialog id="controls-dialog" aria-labelledby="controls-title"><div class="dialog-header"><p class="eyebrow">ONE CAMERA · ANY SCALE</p><button class="close-dialog" aria-label="Close controls"><svg><use href="#i-close"/></svg></button></div><h2 id="controls-title">Find your way through.</h2><dl class="control-list"><dt>Left drag / one finger</dt><dd>Orbit around the point you’re looking at.</dd><dt>Right drag / J L I K</dt><dd>Look around from your current position.</dd><dt>Wheel / pinch / + − buttons</dt><dd>Zoom from the whole corridor to individual fittings.</dd><dt>Middle drag / two fingers</dt><dd>Pan across the scene.</dd><dt>W A S D / arrow keys</dt><dd>Fly horizontally. Q / E descends or ascends. Hold Shift to go faster.</dd><dt>Double click</dt><dd>Approach a surface or feature under the pointer.</dd><dt>Space / Follow route</dt><dd>Start or pause a continuous bird’s-eye flight. Home / End frames either end. Escape pauses.</dd></dl><p>Click the landscape first to use keyboard controls. Flight speed adapts to your view distance. There are no collisions: you can pass through the terrain and inspect below ground.</p><p>Detail and terrain transparency adjust automatically. The visibility slider can reveal more of the underground. Select a tunnel system or a nearby building in <strong>Look closer</strong> to approach it without leaving the scene.</p><p>The tunnel’s vertical level, repeated cross-passages, shafts, pipes and equipment are illustrative. Detailed buildings and trees cover six local areas, not the entire corridor.</p></dialog>
+    <noscript><div class="noscript">Enable JavaScript for the interactive atlas. Project information is available at <a href="https://www.bbt-se.com/en/brenner-base-tunnel/project-overview/">BBT SE</a>.</div></noscript>
+  </body>
+</html>
