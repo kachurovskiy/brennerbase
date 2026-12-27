@@ -17,6 +17,12 @@ function urlHash(){const params=new URLSearchParams(stateHash(state));if(scene)p
 function save(){if(state)history.replaceState(null,'',urlHash());}
 function change(patch:Partial<AppState>){state={...state,...patch};renderUI();scene?.update(state);save();}
 function select(id:string){const place=route.landmarks.find(p=>p.id===id);if(!place)return;change({selected:id,position:place.position});scene?.focus(place);}
+function seek(position:number){
+  if(!scene)return;scene.navigation.seek(position);state.position=scene.navigation.progress;
+  state.selected=route.landmarks.reduce((a,b)=>Math.abs(a.position-state.position)<Math.abs(b.position-state.position)?a:b).id;
+  // Acknowledge the endpoint immediately, before the next expensive landscape frame.
+  renderUI();
+}
 function setPanel(open:boolean){document.body.classList.toggle('panel-open',open);$('#toggle-map').setAttribute('aria-expanded',String(open));if(open){scene?.navigation.pause();scene?.navigation.releasePointer();$('#close-map').focus({preventScroll:true});}else scene?.focusCanvas();}
 function renderUI(){
   document.querySelectorAll<HTMLButtonElement>('[data-place]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.place===state.selected)));
@@ -113,7 +119,7 @@ function setupEvents(){
   $('#approach-tunnel').addEventListener('click',()=>{clearInspection();scene?.approachTunnel();});
   $('#flight-play').addEventListener('click',()=>{scene?.navigation.toggleFollow();scene?.focusCanvas();});
   $('#flight-reverse').addEventListener('click',()=>scene?.navigation.reverse());
-  $('#flight-start').addEventListener('click',()=>scene?.navigation.seek(0));$('#flight-end').addEventListener('click',()=>scene?.navigation.seek(1));
+  $('#flight-start').addEventListener('click',()=>seek(0));$('#flight-end').addEventListener('click',()=>seek(1));
   for(const id of ['flight-progress','profile-position'])$<HTMLInputElement>(`#${id}`).addEventListener('input',e=>{
     const progress=Number((e.target as HTMLInputElement).value)/1000;state.position=progress;
     state.selected=route.landmarks.reduce((a,b)=>Math.abs(a.position-progress)<Math.abs(b.position-progress)?a:b).id;

@@ -20,18 +20,18 @@ export class SurfaceModel {
   private treeBatchIndex=new Uint16Array();private treeInstanceIndex=new Uint16Array();
   private closeCrowns?:THREE.InstancedMesh;private closeTrunks?:THREE.InstancedMesh;
   private treeGeometry?:THREE.BufferGeometry;private canopyGeometry?:THREE.BufferGeometry;
-  private treeOwners:number[]=[];private treeHeights: number[]=[];private treeAt={x:Infinity,z:Infinity};private roadsBuilt=false;
+  private treeOwners:number[]=[];private treeHeights: number[]=[];private treeAt={x:Infinity,z:Infinity,height:Infinity};private roadsBuilt=false;
   private selection = new THREE.Group();
   private buildingsMesh?: THREE.Mesh;
   private facade?:THREE.InstancedMesh;private facadeOwners:number[]=[];
-  private facadeAt={x:Infinity,z:Infinity};private buildingCenters:{x:number;z:number}[]=[];
-  constructor(public data: SurfaceData, private heights: Uint16Array,private options:{elevation?:(x:number,z:number)=>number;terrain?:boolean;detailAt?:{x:number;z:number}}={}) {
+  private facadeAt={x:Infinity,z:Infinity,height:Infinity};private buildingCenters:{x:number;z:number}[]=[];
+  constructor(public data: SurfaceData, private heights: Uint16Array,private options:{elevation?:(x:number,z:number)=>number;terrain?:boolean;detailAt?:{x:number;z:number;height?:number}}={}) {
     for (const id of ['terrain','buildings','trees','roads']) {
       const group = new THREE.Group(); group.userData.component = id;
       this.groups.set(id, group); this.root.add(group);
     }
     if(options.terrain!==false)this.buildTerrain(); this.buildBuildings(); this.buildTrees();
-    this.updateDetail(options.detailAt?.x||0,options.detailAt?.z||0);
+    this.updateDetail(options.detailAt?.x||0,options.detailAt?.z||0,options.detailAt?.height||0);
     this.root.add(this.selection);
   }
   elevation(x:number,z:number):number {
@@ -111,18 +111,17 @@ export class SurfaceModel {
     const merged=mergeGeometries(geometries)!;geometries.forEach(g=>g.dispose());
     this.buildingsMesh=surfaceMesh(new THREE.Mesh(merged,new THREE.MeshStandardMaterial({vertexColors:true,roughness:.88,side:THREE.DoubleSide})));
     this.buildingsMesh.userData.component='buildings';this.groups.get('buildings')!.add(this.buildingsMesh);
-    this.updateDetail(this.options.detailAt?.x||0,this.options.detailAt?.z||0);
   }
   /** Refresh nearby facade instances as the bird moves within an already loaded cell. */
-  updateDetail(x:number,z:number){
-    this.updateTrees(x,z);
-    const near=Math.max(Math.abs(x),Math.abs(z))<this.data.halfSize+1500;
+  updateDetail(x:number,z:number,height=0){
+    this.updateTrees(x,z,height);
+    const near=height<1500&&Math.max(Math.abs(x),Math.abs(z))<this.data.halfSize+1500;
     if(near&&!this.roadsBuilt){this.buildRoads();this.roadsBuilt=true;}
     this.groups.get('roads')!.visible=near;
-    if(Math.hypot(x-this.facadeAt.x,z-this.facadeAt.z)<200)return;
-    this.facadeAt={x,z};const matrices:THREE.Matrix4[]=[],owners:number[]=[],object=new THREE.Object3D();
-    this.data.buildings.forEach((building,index)=>{
-      const center=this.buildingCenters[index];if(!center||Math.hypot(center.x-x,center.z-z)>650||building.type==='roof'||building.height>=25)return;
+    if(Math.hypot(x-this.facadeAt.x,z-this.facadeAt.z,height-this.facadeAt.height)<200)return;
+    this.facadeAt={x,z,height};const matrices:THREE.Matrix4[]=[],owners:number[]=[],object=new THREE.Object3D();
+    if(height<650)this.data.buildings.forEach((building,index)=>{
+      const center=this.buildingCenters[index];if(!center||Math.hypot(center.x-x,center.z-z,height)>650||building.type==='roof'||building.height>=25)return;
       const points=building.points.slice(0,-1),ground=points.map(p=>this.elevation(p[0],p[1])),roof=Math.max(...ground)+building.height;
       for(let i=0;i<points.length;i++){
         const j=(i+1)%points.length,a=points[i],b=points[j],length=Math.hypot(b[0]-a[0],b[1]-a[1]);if(length<=4||length>=70)continue;
@@ -135,7 +134,7 @@ export class SurfaceModel {
         }
       }
     });
-    if(this.facade){this.groups.get('buildings')!.remove(this.facade);this.facade.geometry.dispose();(this.facade.material as THREE.Material).dispose();this.facade=undefined;}
+    if(this.facade){this.groups.get('buildings')!.remove(this.facade);disposeObject(this.facade);this.facade=undefined;}
     this.facadeOwners=owners;if(!matrices.length)return;
     this.facade=surfaceMesh(new THREE.InstancedMesh(new THREE.PlaneGeometry(1,1),new THREE.MeshStandardMaterial({color:'#3c5962',roughness:.36,metalness:.15,side:THREE.DoubleSide}),matrices.length));
     matrices.forEach((m,i)=>this.facade!.setMatrixAt(i,m));this.facade.userData.component='facades';this.facade.userData.area=this.buildingsMesh?.userData.area;this.facade.instanceMatrix.needsUpdate=true;this.facade.computeBoundingSphere();this.groups.get('buildings')!.add(this.facade);
@@ -185,14 +184,14 @@ export class SurfaceModel {
     this.closeTrunks=surfaceMesh(new THREE.InstancedMesh(new THREE.CylinderGeometry(.16,.27,1,5),new THREE.MeshStandardMaterial({color:'#695f4a',roughness:1}),2000));
     for(const mesh of [this.closeCrowns,this.closeTrunks]){mesh.count=0;mesh.userData.component='trees';mesh.userData.closeTrees=true;this.groups.get('trees')!.add(mesh);}
   }
-  private updateTrees(x:number,z:number){
-    if(!this.treeBatches.length||!this.closeCrowns||!this.closeTrunks||Math.hypot(x-this.treeAt.x,z-this.treeAt.z)<80)return;
-    this.treeAt={x,z};const object=new THREE.Object3D(),touched=new Set<THREE.InstancedMesh>();
-    for(const batch of this.treeBatches){const far=Math.hypot(batch.x-x,batch.z-z)>2200;batch.mesh.geometry=far?this.canopyGeometry!:this.treeGeometry!;batch.mesh.count=far?Math.ceil(batch.indices.length/4):batch.indices.length;}
+  private updateTrees(x:number,z:number,height:number){
+    if(!this.treeBatches.length||!this.closeCrowns||!this.closeTrunks||Math.hypot(x-this.treeAt.x,z-this.treeAt.z,height-this.treeAt.height)<80)return;
+    this.treeAt={x,z,height};const object=new THREE.Object3D(),touched=new Set<THREE.InstancedMesh>();
+    for(const batch of this.treeBatches){const far=Math.hypot(batch.x-x,batch.z-z,height)>2200;batch.mesh.geometry=far?this.canopyGeometry!:this.treeGeometry!;batch.mesh.count=far?Math.ceil(batch.indices.length/4):batch.indices.length;}
     const setDistant=(i:number)=>{const mesh=this.treeBatches[this.treeBatchIndex[i]].mesh;mesh.setMatrixAt(this.treeInstanceIndex[i],object.matrix);touched.add(mesh);};
     for(const i of this.treeOwners){const t=this.treeRecords[i];object.position.set(t.x,this.treeHeights[i],t.z);object.scale.set(t.height*.75,t.height,t.height*.75);object.rotation.y=i*2.399;object.updateMatrix();setDistant(i);}
     const nearby:{i:number;d:number}[]=[];
-    for(const batch of this.treeBatches){if(Math.abs(batch.x-x)>600||Math.abs(batch.z-z)>600)continue;for(const i of batch.indices){const t=this.treeRecords[i],d=(t.x-x)**2+(t.z-z)**2;if(d<350**2)nearby.push({i,d});}}
+    if(height<350)for(const batch of this.treeBatches){if(Math.abs(batch.x-x)>600||Math.abs(batch.z-z)>600)continue;for(const i of batch.indices){const t=this.treeRecords[i],d=(t.x-x)**2+(t.z-z)**2+height**2;if(d<350**2)nearby.push({i,d});}}
     this.treeOwners=nearby.sort((a,b)=>a.d-b.d).slice(0,2000).map(t=>t.i);
     this.treeOwners.forEach((i,j)=>{
       const tree=this.treeRecords[i],y=this.treeHeights[i];object.position.set(tree.x,y,tree.z);object.rotation.y=i*2.399;object.scale.setScalar(tree.height/10);object.updateMatrix();this.closeCrowns!.setMatrixAt(j,object.matrix);

@@ -1,4 +1,4 @@
-import {describe,it,expect} from 'vitest';
+import {describe,it,expect,vi} from 'vitest';
 import * as THREE from 'three';
 import {shell,pointInPolygon,disposeObject} from './geometry';
 import {TunnelModel} from './tunnel-model';
@@ -62,5 +62,27 @@ describe('physical inspection model',()=>{
     const facade=()=>model.groups.get('buildings')!.children.find(o=>o.userData.component==='facades')!;
     const first=facade();expect(model.pick({object:first,instanceId:0} as THREE.Intersection)?.name).toBe('House 1');
     model.updateDetail(1800,0);expect(first.parent).toBeNull();expect(model.pick({object:facade(),instanceId:0} as THREE.Intersection)?.name).toBe('House 2');disposeObject(model.root);
+  });
+  it('releases every instance buffer while disposing shared geometry and material only once',()=>{
+    const root=new THREE.Group(),geometry=new THREE.PlaneGeometry(),material=new THREE.MeshBasicMaterial();
+    const a=new THREE.InstancedMesh(geometry,material,2),b=new THREE.InstancedMesh(geometry,material,3);root.add(a,b);
+    const releaseA=vi.fn(),releaseB=vi.fn(),releaseGeometry=vi.fn(),releaseMaterial=vi.fn();
+    a.addEventListener('dispose',releaseA);b.addEventListener('dispose',releaseB);geometry.addEventListener('dispose',releaseGeometry);material.addEventListener('dispose',releaseMaterial);
+    disposeObject(root);
+    for(const release of [releaseA,releaseB,releaseGeometry,releaseMaterial])expect(release).toHaveBeenCalledTimes(1);
+  });
+  it('uses distant scenery at altitude and restores close trees, roads and facades on descent',()=>{
+    const data:SurfaceData={id:'test',name:'test',size:2,halfSize:2000,baseElevation:0,
+      buildings:[{id:1,name:'House',type:'house',height:8,heightSource:'illustrative',points:[[20,0],[30,0],[30,10],[20,10],[20,0]]}],
+      trees:[{id:2,point:[0,0],height:12},{id:3,point:[10,0],height:10}],forests:[],roads:[{id:4,kind:'primary',points:[[-100,50],[100,50]]}],osmTimestamp:'',accuracy:''};
+    const model=new SurfaceModel(data,new Uint16Array(4),{terrain:false,detailAt:{x:0,z:0,height:3000}});
+    const trees=model.groups.get('trees')!.children as THREE.InstancedMesh[],close=trees.filter(t=>t.userData.closeTrees),distant=trees.find(t=>t.userData.distantTrees)!;
+    const facade=()=>model.groups.get('buildings')!.children.find(o=>o.userData.component==='facades');
+    expect(close.every(t=>t.count===0)).toBe(true);expect(distant.count).toBe(1);expect(facade()).toBeUndefined();expect(model.groups.get('roads')!.children).toHaveLength(0);
+    model.updateDetail(0,0,20);expect(close.every(t=>t.count===2)).toBe(true);expect(distant.count).toBe(2);expect(facade()).toBeDefined();expect(model.groups.get('roads')!.visible).toBe(true);
+    const released=vi.fn();facade()!.addEventListener('dispose',released);
+    model.updateDetail(0,0,3000);expect(released).toHaveBeenCalledTimes(1);expect(close.every(t=>t.count===0)).toBe(true);expect(facade()).toBeUndefined();expect(model.groups.get('roads')!.visible).toBe(false);
+    const matrix=new THREE.Matrix4();distant.getMatrixAt(0,matrix);expect(new THREE.Vector3().setFromMatrixScale(matrix).length()).toBeGreaterThan(0);
+    expect(model.treeCount).toBe(2);model.dispose();
   });
 });

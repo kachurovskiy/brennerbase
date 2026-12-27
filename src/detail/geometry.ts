@@ -63,7 +63,7 @@ export function cylinderBetween(a:THREE.Vector3,b:THREE.Vector3,radius:number,ma
 
 export function disposeObject(root:THREE.Object3D){
   const geometries=new Set<THREE.BufferGeometry>(),materials=new Set<THREE.Material>();
-  root.traverse(object=>{if(object instanceof THREE.Mesh||object instanceof THREE.Line){geometries.add(object.geometry);(Array.isArray(object.material)?object.material:[object.material]).forEach(m=>materials.add(m));}});
+  root.traverse(object=>{if(object instanceof THREE.Mesh||object instanceof THREE.Line){geometries.add(object.geometry);(Array.isArray(object.material)?object.material:[object.material]).forEach(m=>materials.add(m));}if(object instanceof THREE.InstancedMesh)object.dispose();});
   geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());
 }
 

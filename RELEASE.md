@@ -20,3 +20,15 @@ Tests use software-rendered Chromium and do not establish hardware frame rates o
 The ready-to-serve `docs/` folder contains **515 files / 118,219,619 bytes**. The largest file is **7,659,462 bytes**. The distribution remains below GitHub's [file limits](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github) and [Pages site limit](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits). All 489 source/build world assets match, and binary grids and masks remain protected by `.gitattributes`.
 
 Raw downloads, dependencies and browser artifacts are excluded from Git. The repository continues to ship the complete static site in `docs/`, with no new build workflow or runtime service.
+
+## Terrain stability follow-up
+
+Streaming now keeps the regional landscape visible until a local tile's elevation and decoded imagery are both ready. Each tile owns one stable GPU index buffer, preventing eviction of a neighbor from invalidating shared topology. Retention and LOD margins reduce repeated loading or detail changes around selection boundaries.
+
+Terrain and scenery detail now account for altitude. High views skip close tree meshes, facades and road construction; those details return on descent. Scenery eviction and facade replacement explicitly release instance buffers. Tile ranking and tunnel-reveal projection reuse temporary objects, and scene calculations reuse their ground-elevation sample. Endpoint clicks update their location labels immediately instead of waiting for a heavy landscape frame.
+
+- **56 unit tests pass**, and TypeScript and the production build pass.
+- **20 browser scenarios were verified** across the full suite and targeted reruns. The initial suite exposed the delayed endpoint label; after fixing it, the navigation, GPU eviction and Fortezza recovery scenarios passed on the final build. Browser coverage includes accessibility, underground systems, phone controls and graphics fallback.
+- The GPU regression checks retained terrain pixels and index-buffer allocations through repeated neighboring evictions. The original implementation reallocates retained terrain's index buffer on eviction; the fixed implementation does not.
+- At camera `0,8,6,0,2,-5`, with the same 16 cells, 4,667 buildings and 537,412 tree records loaded, rendered triangles fell from **975,163 to 868,107 (11%)** and draw calls from 478 to 465. This measures rendering work in software Chromium, not hardware frame rate. A 9.15 km boosted flight at 8,000 m completed without browser errors; the initial and final views were visually inspected.
+- The rebuilt `docs/` distribution contains **515 files / 118,220,607 bytes**.

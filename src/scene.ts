@@ -160,12 +160,12 @@ export class AtlasScene {
       this.atmosphere.update(camera,ground,inside,below);(this.scene.background as THREE.Color).set(inside?'#101519':below?'#26333b':'#a9bdc6');
       (this.scene.fog as THREE.FogExp2).color.set(inside?'#151d22':below?'#26333b':'#a9bdc6');(this.scene.fog as THREE.FogExp2).density=inside?18:below?.18:.055;
       if(camera.position.distanceTo(this.shadowPosition)>.04||this.shadowTiles!==this.surroundings.contextCount){this.renderer.shadowMap.needsUpdate=true;this.shadowPosition.copy(camera.position);this.shadowTiles=this.surroundings.contextCount;}
-      this.navigation.updateClipping(Math.abs(camera.position.y-this.surroundings.elevation(camera.position)),Math.min(this.underground.alignment.boreDistance(camera.position),nearestNetwork?.distance??Infinity));
+      this.navigation.updateClipping(Math.abs(camera.position.y-ground),Math.min(this.underground.alignment.boreDistance(camera.position),nearestNetwork?.distance??Infinity));
       const closest=this.underground.alignment.west.nearest(target),center=this.underground.alignment.point(closest*this.underground.alignment.west.length);
       const networkTarget=this.network.nearest(target);this.terrainUniforms.revealCenter.value.copy(networkTarget&&networkTarget.distance<center.distanceTo(target)?networkTarget.point:center);
       this.terrainUniforms.revealRadius.value=THREE.MathUtils.clamp(range*.38,.12,.9);
       this.terrainUniforms.terrainOpacity.value=THREE.MathUtils.lerp(.045,.6,THREE.MathUtils.smoothstep(distance,.12,2));
-      if(camera.position.y<this.surroundings.elevation(camera.position)-.02)this.terrainUniforms.revealRadius.value=Math.max(.5,range*3);
+      if(below)this.terrainUniforms.revealRadius.value=Math.max(.5,range*3);
       this.traces.visible=false;
       this.state.selected=this.route.landmarks.reduce((a,b)=>Math.abs(a.position-this.navigation.progress)<Math.abs(b.position-this.navigation.progress)?a:b).id;
       this.renderer.info.reset();this.renderer.render(this.scene,camera);

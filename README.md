@@ -55,8 +55,9 @@ The terrain becomes translucent along the corridor and along the viewing directi
 - 162 terrain/imagery cells cover 36 × 72 km. Native-source terrain streams around the camera, with a regional mesh behind it. The outer 150 m of each local cell blends to that common mesh; shared boundary samples remain present at every terrain detail level.
 - The corridor database contains 75,780 building footprints and 17,299 individually mapped tree records, plus roads, railway, waterways and woodland. Forest polygons also generate illustrative trees. Mapped scenery extends through the corridor, with incomplete coverage on the outer mountain tiles.
 - At most 16 terrain cells, 16 scenery cells and three detailed underground sections are retained. Stale requests are aborted and disposed assets release their geometry, materials and image textures.
-- Terrain, imagery and scenery load independently: a missing satellite image no longer leaves a square without trees and houses. Failed requests retry automatically after 2, 4, 8 seconds and so on, up to 60 seconds between retries. Reconnecting retries immediately; manual retry remains available in the map. A temporary imagery failure shows untextured local terrain with scenery until the image recovers.
-- Terrain triangle density changes with distance. Nearby facade instances refresh as you fly; repeated vegetation and fittings use instancing. Small underground fittings resolve near the camera. Rendering works on demand and pauses in hidden tabs.
+- Terrain, imagery and scenery load independently: a missing satellite image no longer leaves a square without trees and houses. Failed requests retry automatically after 2, 4, 8 seconds and so on, up to 60 seconds between retries. Reconnecting retries immediately; manual retry remains available in the map. The regional landscape stays visible until a local tile's elevation and decoded image are both ready, avoiding pale placeholder squares during streaming or retries.
+- Loaded cells receive a retention margin so small heading changes do not repeatedly evict and reload the same scenery. Each terrain tile owns a stable GPU index buffer; changes in detail update that buffer, and removing a neighbor cannot invalidate it. Shared boundary samples remain present at every detail level.
+- Terrain triangle density accounts for altitude as well as horizontal distance, with separate thresholds for entering and leaving a detail level. Close trees, facades and roads resolve near the ground and return when descending; distant woodland uses fewer instances. Eviction and facade replacement release instance buffers as well as geometry and materials. Small underground fittings resolve near the camera. Rendering works on demand and pauses in hidden tabs.
 - Satellite textures, atmospheric sky, fog, nearby shadows and tunnel lighting provide context. This is a public-data reconstruction with procedural buildings and equipment, not photogrammetric game assets.
 - The 3D drawing buffer is capped at three million pixels on large/Retina displays to limit GPU load; HTML labels and controls stay at the screen’s native resolution.
 
@@ -85,7 +86,7 @@ npm run build
 npm run test:browser
 ```
 
-The browser suite uses the actual `docs/` build at `/brennerbase/`. It covers free flight, pointer lock, route traversal, streamed scenery, houses/trees, every technical system, sharing, retries, stale requests, graphics fallback, phone controls and automated accessibility checks.
+The browser suite uses the actual `docs/` build at `/brennerbase/`, plus an isolated WebGL test that checks retained terrain pixels and index-buffer allocations through repeated neighboring tile evictions. It covers free flight, pointer lock, route traversal, streamed scenery, houses/trees, every technical system, sharing, retries, stale requests, graphics fallback, phone controls and automated accessibility checks. Unit tests also cover delayed imagery, altitude-dependent detail, stable LOD buffers, retention near selection boundaries and instance-buffer disposal.
 
 Install Playwright browsers for the local Windows workspace when needed:
 
