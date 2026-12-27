@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {TunnelAlignment} from './alignment';
 import type {NetworkPath,NetworkPoint,NetworkStation,RouteData} from '../data/types';
+import {boreVolume,floorVolume,type CutVolume} from './junction-geometry';
 
 /** Distances and nearest points are fully 3D, including sloping lateral routes. */
 export class SpatialPath {
@@ -11,10 +12,13 @@ export class SpatialPath {
   basis(d:number){const forward=this.at(d+.002).sub(this.at(d-.002)).normalize(),right=new THREE.Vector3(forward.z,0,-forward.x).normalize();return{forward,right,up:new THREE.Vector3().crossVectors(forward,right).normalize()};}
   offset(d:number,x=0,y=0){const {right,up}=this.basis(d);return this.at(d).addScaledVector(right,x).addScaledVector(up,y);}
 }
-export interface NetworkBore {id:string;feature:string;kind:NetworkPath['kind']|'station'|'escape'|'exhaust';radius:number;path:SpatialPath;portals:number[]}
+export interface NetworkBore {id:string;feature:string;kind:NetworkPath['kind']|'station'|'escape'|'exhaust';radius:number;path:SpatialPath;portals:number[];main?:boolean}
 export interface Opening {point:THREE.Vector3;end?:THREE.Vector3;radius:number}
+export interface Junction {child:NetworkBore;parent:NetworkBore;at:number;parentAt:number;span:number}
 export class NetworkLayout {
-  readonly bores:NetworkBore[]=[];readonly openings:Opening[]=[];
+  readonly bores:NetworkBore[]=[];
+  readonly mainBores:NetworkBore[]=[];readonly junctions:Junction[]=[];readonly portalOpenings:Opening[]=[];
+  private lining=new Map<string,CutVolume[]>();private floors=new Map<string,CutVolume[]>();
   readonly features:(NetworkPath|NetworkStation)[];
   readonly stations:NetworkStation[];
   constructor(readonly route:RouteData,readonly alignment=new TunnelAlignment(route)){
@@ -23,33 +27,90 @@ export class NetworkLayout {
     for(const s of this.stations){
       const d=s.position*alignment.west.length,start=d-s.lengthM/2000,end=d+s.lengthM/2000;
       this.bores.push({id:s.id,feature:s.id,kind:'station',radius:.004,path:new SpatialPath(Array.from({length:51},(_,i)=>alignment.point(start+(end-start)*i/50,0))),portals:[]});
-      // Repeated main cross-passages must not seal the longitudinal safe gallery.
-      for(let crossing=.333/2;crossing<alignment.west.length;crossing+=.333)if(crossing>start&&crossing<end)this.openings.push({point:alignment.point(crossing,0,-.8),radius:.005});
       for(let offset=-.225;offset<=.226;offset+=.09)for(const lane of [-35,35]){
         const a=alignment.point(d+offset,0,-.8),b=alignment.point(d+offset,lane,-.8);
         this.bores.push({id:`${s.id}-escape-${offset}-${lane}`,feature:s.id,kind:'escape',radius:.0022,path:new SpatialPath([a,b]),portals:[]});
-        this.openings.push({point:alignment.point(d+offset,lane-Math.sign(lane)*3.9,-.8),radius:.0027},{point:alignment.point(d+offset,Math.sign(lane)*3.8,-.8),radius:.0027});
         if(offset+.045<.25){const c=alignment.point(d+offset+.045,0,2.1),e=alignment.point(d+offset+.045,lane,2.1);
-          this.bores.push({id:`${s.id}-exhaust-${offset}-${lane}`,feature:s.id,kind:'exhaust',radius:.001,path:new SpatialPath([c,e]),portals:[]});this.openings.push({point:alignment.point(d+offset+.045,lane-Math.sign(lane)*3.4,2.1),radius:.0013},{point:alignment.point(d+offset+.045,Math.sign(lane)*3.3,2.1),radius:.0013});}
+          this.bores.push({id:`${s.id}-exhaust-${offset}-${lane}`,feature:s.id,kind:'exhaust',radius:.001,path:new SpatialPath([c,e]),portals:[]});}
       }
     }
-    // Both ends of every lateral route make an opening where they meet another bore.
-    for(const bore of this.bores.filter(b=>!['escape','exhaust'].includes(b.kind)))for(const d of [0,bore.path.length])this.openings.push({point:bore.path.at(d),radius:bore.radius+.001});
-    for(const j of route.network?.joins||[])this.openings.push({point:new THREE.Vector3(j.point.x,j.point.y,j.point.z),radius:j.radiusM/1000});
-  }
-  nearest(p:THREE.Vector3){let best:{bore:NetworkBore;distance:number;at:number;point:THREE.Vector3}|undefined;for(const bore of this.bores){if(best&&bore.path.bounds.distanceToPoint(p)>best.distance)continue;const n=bore.path.nearest(p);if(!best||n.distance<best.distance)best={bore,...n};}return best;}
-  inside(p:THREE.Vector3){return this.bores.some(b=>b.kind!=='exhaust'&&b.path.bounds.distanceToPoint(p)<b.radius&&b.path.nearest(p).distance<b.radius*.96);}
-  openingSpheres(center:THREE.Vector3,radius:number){return this.openings.filter(o=>o.point.distanceTo(center)<radius+o.radius).sort((a,b)=>a.point.distanceToSquared(center)-b.point.distanceToSquared(center));}
-  terminalOpenings(bore:NetworkBore){
-    const holes:Opening[]=[];
-    for(const [index,d]of [[0,0],[-1,bore.path.length]]){
-      if(bore.portals.includes(index))continue;const p=bore.path.at(d);
-      for(const parent of this.bores){if(parent===bore||['escape','exhaust'].includes(parent.kind)||parent.path.bounds.distanceToPoint(p)>parent.radius)continue;const near=parent.path.nearest(p);if(near.distance<parent.radius*.9)holes.push({point:parent.path.at(near.at-.02),end:parent.path.at(near.at+.02),radius:parent.radius});}
-      const mainDistance=this.alignment.west.nearest(p)*this.alignment.west.length;
-      for(const[x,y,radius]of [[-35,0,.00405],[35,0,.00405],[0,-12,.003]])if(p.distanceTo(this.alignment.point(mainDistance,x,y))<radius)holes.push({point:this.alignment.point(mainDistance-.02,x,y),end:this.alignment.point(mainDistance+.02,x,y),radius});
+    for(const [id,x,y,radius]of [['main-west',-35,0,.00405],['main-east',35,0,.00405],['main-service',0,-12,.003]] as const){
+      const distances=new Set([0,alignment.west.length]);for(let d=.02;d<alignment.west.length;d+=.02)distances.add(d);
+      const source=route.tubes?.[0].points||route.main;let distance=0;for(let i=1;i<source.length;i++){distance+=Math.hypot(source[i].x-source[i-1].x,source[i].z-source[i-1].z);distances.add(distance);}
+      this.mainBores.push({id,feature:'',kind:id==='main-service'?'service':'rail',main:true,radius,path:new SpatialPath([...distances].sort((a,b)=>a-b).map(d=>alignment.point(d,x,y))),portals:id==='main-service'?[]:[0,-1]});
     }
-    return holes;
+    // A branch enters the side of a gallery, never its uncapped end plane.
+    const trens=this.bores.find(b=>b.id==='trens-access'),gallery=this.bores.find(b=>b.id==='trens-stop');
+    if(trens&&gallery){const points=trens.path.points.map(p=>p.clone());points[points.length-1]=gallery.path.at(gallery.path.length-.015);trens.path=new SpatialPath(points);}
+    this.connect();
+    for(const bore of this.bores.filter(b=>b.kind==='station'))for(let d=.333/2;d<alignment.west.length;d+=.333){const point=alignment.point(d);if(bore.path.nearest(point).distance<bore.radius)this.lining.set(bore.id,[...this.liningCuts(bore),boreVolume(alignment.point(d,-35,-.8),alignment.point(d,35,-.8),.00165)]);}
+    for(const bore of [...this.bores,...this.mainBores])for(const end of bore.portals){const d=end===0?0:bore.path.length,inside=end===0?Math.min(.04,bore.path.length):Math.max(0,bore.path.length-.04),outside=bore.path.at(d).addScaledVector(bore.path.basis(d).forward,end===0?-.02:.02);this.portalOpenings.push({point:outside,end:bore.path.at(inside),radius:bore.radius+.00045});}
   }
+  private connect(){
+    const parents=[...this.mainBores,...this.bores.filter(b=>!['escape','exhaust'].includes(b.kind))];
+    for(const child of this.bores)for(const end of [0,-1]){
+      if(child.portals.includes(end)||child.kind==='station')continue;
+      const at=end===0?0:child.path.length,point=child.path.at(at);
+      const candidates=parents.filter(p=>p!==child&&p.path.bounds.distanceToPoint(point)<p.radius+.0002).map(parent=>({parent,...parent.path.nearest(point)})).filter(p=>p.distance<p.parent.radius*.96+.0002).sort((a,b)=>a.distance-b.distance);
+      const match=candidates[0];if(!match)continue;
+      const angle=new THREE.Vector3().crossVectors(child.path.basis(at).forward,match.parent.path.basis(match.at).forward).length();
+      const span=Math.min(.3,Math.max(.025,(child.radius+match.parent.radius)*1.5/Math.max(.05,angle)));
+      this.junctions.push({child,parent:match.parent,at,parentAt:match.at,span});
+    }
+    // At a large-to-small bore transition the parent floor can lie below the small
+    // bore's invert. Lower the short terminal approach instead of leaving a step or
+    // drawing the floor outside its lining. These short approaches are illustrative.
+    const shifts=new Map<NetworkBore,{at:number;offset:number;up:THREE.Vector3}[]>();
+    for(const j of this.junctions){
+      if(j.child.kind==='exhaust')continue;
+      const normal=j.parent.path.basis(j.parentAt).up,parentFloor=j.parent.path.offset(j.parentAt,0,this.floorHeight(j.parent,j.parentAt)),up=j.child.path.basis(j.at).up;
+      const required=normal.dot(parentFloor.sub(j.child.path.at(j.at)))/Math.max(.1,normal.dot(up)),limit=-j.child.radius*.8;
+      if(required<limit){if(!shifts.has(j.child))shifts.set(j.child,[]);shifts.get(j.child)!.push({at:j.at,offset:required-limit,up});}
+    }
+    for(const [bore,adjustments]of shifts){const old=bore.path;bore.path=new SpatialPath(old.points.map((p,i)=>{const point=p.clone();for(const shift of adjustments)point.addScaledVector(shift.up,shift.offset*(1-THREE.MathUtils.smoothstep(Math.abs(old.distances[i]-shift.at),.008,.05)));return point;}));}
+    for(const j of this.junctions){if(j.at>0)j.at=j.child.path.length;j.parentAt=j.parent.path.nearest(j.child.path.at(j.at)).at;}
+    const add=(id:string,cuts:CutVolume[])=>this.lining.set(id,[...(this.lining.get(id)||[]),...cuts]);
+    for(const j of this.junctions){
+      add(j.child.id,this.volumes(j.parent,j.parentAt-j.span,j.parentAt+j.span));
+      add(j.parent.id,this.volumes(j.child,j.at-j.span,j.at+j.span));
+      const width=j.parent.main?(j.parent.kind==='rail'?(j.child.kind==='rail'?.001575:.003095):.0021):this.floorWidth(j.parent,j.parentAt);
+      this.floors.set(j.child.id,[...(this.floors.get(j.child.id)||[]),...this.volumes(j.parent,j.parentAt-j.span,j.parentAt+j.span,width,true)]);
+      // Include a third bore at a shared mouth (for example the northern bypass fork).
+      for(const other of parents){
+        if(other===j.child||other===j.parent||other.path.bounds.distanceToPoint(j.child.path.at(j.at))>j.span+other.radius+j.child.radius)continue;
+        let near=other.path.nearest(j.child.path.at(j.at));
+        for(let d=Math.max(0,j.at-j.span);d<=Math.min(j.child.path.length,j.at+j.span);d+=.004){const candidate=other.path.nearest(j.child.path.at(d));if(candidate.distance<near.distance)near=candidate;}
+        if(near.distance<other.radius+j.child.radius){add(j.child.id,this.volumes(other,near.at-j.span,near.at+j.span));add(other.id,this.volumes(j.child,j.at-j.span,j.at+j.span));}
+      }
+    }
+  }
+  volumes(bore:NetworkBore,start:number,end:number,width=bore.radius,floor=false){
+    start=Math.max(0,start);end=Math.min(bore.path.length,end);if(end-start<1e-8)return [];
+    const rows=new Set([start,end]);for(let d=start+.02;d<end;d+=.02)rows.add(d);for(const d of bore.path.distances)if(d>start&&d<end)rows.add(d);
+    const distances=[...rows].sort((a,b)=>a-b),cuts:CutVolume[]=[];
+    for(let i=1;i<distances.length;i++){if(distances[i]-distances[i-1]<1e-7)continue;const a=bore.path.at(distances[i-1]),b=bore.path.at(distances[i]);cuts.push(floor?floorVolume(a,b,width):boreVolume(a,b,width));}
+    return cuts;
+  }
+  liningCuts(bore:NetworkBore){return this.lining.get(bore.id)||[];}
+  floorCuts(bore:NetworkBore){return this.floors.get(bore.id)||[];}
+  mainCuts(center:THREE.Vector3,radius:number){return this.mainBores.flatMap(b=>this.liningCuts(b)).filter(c=>c.bounds.distanceToPoint(center)<radius);}
+  railMouthCuts(center:THREE.Vector3,radius:number){return this.junctions.filter(j=>j.parent.main&&j.child.kind==='rail'&&j.child.path.at(j.at).distanceTo(center)<radius+j.span).flatMap(j=>this.volumes(j.child,j.at-j.span,j.at+j.span));}
+  floorHeight(bore:NetworkBore,d:number,depth=0):number {
+    let height=bore.main?(bore.kind==='rail'?-.00227:-.001875):-bore.radius*.6;
+    if(depth>4)return height;
+    for(const j of this.junctions){
+      if(j.child!==bore)continue;const distance=Math.abs(d-j.at),blend=1-THREE.MathUtils.smoothstep(distance,Math.min(j.span,bore.path.length*.15),Math.min(j.span+.04,bore.path.length*.5));if(!blend)continue;
+      const parent=j.parent,parentHeight=parent.main&&parent.kind==='rail'&&bore.kind==='rail'?-.00265:this.floorHeight(parent,j.parentAt,depth+1);
+      const point=parent.path.offset(j.parentAt,0,parentHeight),normal=parent.path.basis(j.parentAt).up,axis=bore.path.at(d),up=bore.path.basis(d).up;
+      const target=normal.dot(point.sub(axis))/Math.max(.1,normal.dot(up));height=THREE.MathUtils.lerp(height,target,blend);
+    }
+    return THREE.MathUtils.clamp(height,-bore.radius*.92,bore.radius*.5);
+  }
+  floorWidth(bore:NetworkBore,d:number){const height=this.floorHeight(bore,d);return Math.sqrt(Math.max(0,bore.radius*bore.radius-height*height));}
+  connectedEnd(bore:NetworkBore,end:number){const at=end===0?0:bore.path.length;return this.junctions.some(j=>j.child===bore&&Math.abs(j.at-at)<.001||j.parent===bore&&Math.abs(j.parentAt-at)<bore.radius*2);}
+  nearest(p:THREE.Vector3){let best:{bore:NetworkBore;distance:number;at:number;point:THREE.Vector3}|undefined;for(const bore of this.bores){if(best&&bore.path.bounds.distanceToPoint(p)>best.distance)continue;const n=bore.path.nearest(p);if(!best||n.distance<best.distance)best={bore,...n};}return best;}
+  portalProximity(p:THREE.Vector3){let distance=Infinity;for(const o of this.portalOpenings)distance=Math.min(distance,p.distanceTo(o.point));return 1-THREE.MathUtils.smoothstep(distance,.02,.045);}
+  inside(p:THREE.Vector3){return this.bores.some(b=>b.kind!=='exhaust'&&b.path.bounds.distanceToPoint(p)<b.radius&&b.path.nearest(p).distance<b.radius*.96);}
   feature(id:string){return this.features.find(f=>f.id===id);}
   focus(id:string){const bore=this.bores.find(b=>b.id===id);return bore?bore.path.at(bore.path.length/2):undefined;}
 }

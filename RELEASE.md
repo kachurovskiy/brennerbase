@@ -32,3 +32,17 @@ Terrain and scenery detail now account for altitude. High views skip close tree 
 - The GPU regression checks retained terrain pixels and index-buffer allocations through repeated neighboring evictions. The original implementation reallocates retained terrain's index buffer on eviction; the fixed implementation does not.
 - At camera `0,8,6,0,2,-5`, with the same 16 cells, 4,667 buildings and 537,412 tree records loaded, rendered triangles fell from **975,163 to 868,107 (11%)** and draw calls from 478 to 465. This measures rendering work in software Chromium, not hardware frame rate. A 9.15 km boosted flight at 8,000 m completed without browser errors; the initial and final views were visually inspected.
 - The rebuilt `docs/` distribution contains **515 files / 118,220,607 bytes**.
+
+## Connected tunnel entrances and junctions
+
+Tunnel intersections now subtract finite bore volumes from the actual lining and fitting meshes. The openings work for picking and raycasts as well as rendering. Branch floors meet the parent floor plane, larger terminal faces close around smaller galleries, and coarse/detail boundaries no longer overlap. Main cross-passages reach both bores, passage doors stand open, and shaft/niche junctions have closed outer linings with connected mouths.
+
+All 16 named auxiliary routes connect through the modeled network to the main bores. Two added Saxen/Padaster galleries are explicitly labeled illustrative connections, with no mapped or surveyed alignment claimed. Original OSM source lines remain available. Main approaches blend into terrain-derived portal elevations; collars, approach decks, terrain/road openings and vegetation clearings make entrances accessible. Roofs remain closed and the ground remains visible when approaching a portal.
+
+Junction geometry is prepared when sections load and stays within the existing three-section detail windows. Sweeps and coarse main tubes reuse each ring's coordinate frame. Coarse tubes preserve mapped bends and exact detail seams while using fewer rings on straight runs; a regression check keeps their triangle count within 10% of the former budget despite the smoother cross-section. Terrain portal masks only include openings intersecting each tile, and clipping temporary meshes releases their buffers.
+
+- **62 unit tests pass**, including connectivity across every auxiliary route, real raycast openings, floor alignment, service-floor retention, and clipping area/attribute checks. The production build and TypeScript checks pass; all served data assets match their sources.
+- Rendered checks cover Ahrental, Ampass, Trens, Padaster and the western railway connection, plus entry through main and auxiliary portals in the complete terrain scene.
+- **All 21 browser scenarios pass**, including underground navigation, the three emergency stops, sharing/reload, terrain GPU stability, asset recovery, mobile controls, fallback behavior and automated accessibility checks.
+
+Geometry and vertical profiles remain illustrative, not an engineering survey or construction inventory.

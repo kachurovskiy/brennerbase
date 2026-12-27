@@ -29,6 +29,7 @@ export interface RouteData {
   branches: { id: string; name: string; points: Point[] }[];
   landmarks: Landmark[];
   tubes?: { id: string; name: string; wayIds: number[]; points: Point[] }[];
+  portalElevationsM?:{north:number;south:number};
   network?:NetworkData;
 }
 export interface AppState {

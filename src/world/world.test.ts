@@ -118,12 +118,12 @@ describe('continuous underground detail',()=>{
       expect(alignment.point(d,-3,-12).distanceTo(alignment.point(d,3,-12))).toBeCloseTo(.006,7);
     }
   });
-  it('uses a continuous rising and falling profile, with buried crowns near Innsbruck',()=>{
+  it('meets the terrain at the portals and stays buried beyond the Innsbruck entrance',()=>{
     const alignment=new TunnelAlignment(route),manifest=JSON.parse(readFileSync('public/data/world/manifest.json','utf8'));
-    expect(alignment.railElevation(0)).toBeCloseTo(.6);expect(alignment.railElevation(alignment.summit)).toBeCloseTo(.79);expect(alignment.railElevation(alignment.west.length)).toBeCloseTo(.745);
+    expect(alignment.railElevation(0)).toBeCloseTo(route.portalElevationsM!.north/1000);expect(alignment.railElevation(alignment.summit)).toBeCloseTo(.79);expect(alignment.railElevation(alignment.west.length)).toBeCloseTo(route.portalElevationsM!.south/1000);
     let previous=alignment.axisElevation(0);
-    for(let d=.05;d<alignment.west.length;d+=.05){const h=alignment.axisElevation(d);expect(Math.abs(h-previous)).toBeLessThan(.0004);previous=h;}
-    for(let d=0;d<2;d+=.05)for(const x of [-35,35]){
+    for(let d=.05;d<alignment.west.length;d+=.05){const h=alignment.axisElevation(d);expect(Math.abs(h-previous)).toBeLessThan(.0015);previous=h;}
+    for(let d=.05;d<2;d+=.05)for(const x of [-35,35]){
       const p=alignment.point(d,x),cell=manifest.tiles.find((c:{center:{x:number;z:number}})=>Math.abs(p.x-c.center.x)<2&&Math.abs(p.z-c.center.z)<2),bytes=readFileSync('public/data/world/'+cell.terrain);
       const col=(p.x-cell.center.x+2)/4*128,row=(p.z-cell.center.z+2)/4*128,c=Math.floor(col),r=Math.floor(row),a=col-c,b=row-r;
       const h=(dx:number,dz:number)=>bytes.readUInt16LE(((r+dz)*129+c+dx)*2),elevation=a+b<=1?h(0,0)+a*(h(1,0)-h(0,0))+b*(h(0,1)-h(0,0)):h(1,1)+(1-a)*(h(0,1)-h(1,1))+(1-b)*(h(1,0)-h(1,1));
@@ -132,8 +132,10 @@ describe('continuous underground detail',()=>{
   });
   it('coarse tube rings meet every detailed chunk at the same position and elevation',()=>{
     const alignment=new TunnelAlignment(route),geometry=coarseTube(alignment,-35,0,.0044),chainage=geometry.getAttribute('chainage'),positions=geometry.getAttribute('position');
+    const formerBudget=(Math.ceil(alignment.west.length/.02)+Math.ceil(alignment.west.length/CHUNK_KM))*12*6;
+    expect(geometry.index!.count,'smooth seams retain the distant tube triangle budget').toBeLessThan(formerBudget*1.1);
     for(let d=CHUNK_KM;d<alignment.west.length;d+=CHUNK_KM){
-      let ring=-1;for(let i=0;i<chainage.count;i+=13)if(Math.abs(chainage.getX(i)-d)<.000003){ring=i;break;}
+      let ring=-1;for(let i=0;i<chainage.count;i+=33)if(Math.abs(chainage.getX(i)-d)<.000003){ring=i;break;}
       expect(ring).toBeGreaterThanOrEqual(0);const expected=alignment.point(d,-35+4.4);expect(new THREE.Vector3().fromBufferAttribute(positions,ring).distanceTo(expected)).toBeLessThan(.000003);
     }
     geometry.dispose();

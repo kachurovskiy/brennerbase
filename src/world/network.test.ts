@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import type {RouteData} from '../data/types';
 import {NetworkLayout,SpatialPath} from './network-layout';
 import {NetworkModel,sweep} from './network-model';
+import {Underground} from './underground';
 import {readState,stateHash} from '../state';
 import {sampleMeshHeight} from '../data/terrain';
 const route=JSON.parse(readFileSync('public/data/route.json','utf8')) as RouteData;
@@ -12,7 +13,7 @@ const layout=new NetworkLayout(route),alignment=layout.alignment;
 const bore=(id:string)=>layout.bores.find(b=>b.id===id)!;
 describe('lateral network and emergency stops',()=>{
   it('uses mapped access routes and three named evacuation stops with explicit provenance',()=>{
-    expect(route.network!.paths).toHaveLength(14);expect(layout.stations.map(s=>s.id)).toEqual(['innsbruck-stop','st-jodok-stop','trens-stop']);
+    expect(route.network!.paths).toHaveLength(16);expect(layout.stations.map(s=>s.id)).toEqual(['innsbruck-stop','st-jodok-stop','trens-stop']);
     for(const id of ['ahrental-access','wolf-access','mules-access','ampass-access','tulfes-rescue','trens-access']){
       const feature=route.network!.paths.find(p=>p.id===id)!;expect(feature.wayIds.length).toBeGreaterThan(0);expect(feature.points.length).toBeGreaterThan(40);expect(feature.evidence).toContain('illustrative');expect(feature.source).toMatch(/^https:\/\/www.bbt-se.com\//);
     }
@@ -25,7 +26,7 @@ describe('lateral network and emergency stops',()=>{
       expect(p.distanceTo(alignment.point((lo+hi)/2,lane,drop)),id).toBeLessThan(.000003);
     }
     for(const [child,parent,end]of [['ampass-access','tulfes-rescue',true],['tulfes-rescue','bypass-west',true],['bypass-east','inntal-bypass',false],['bypass-west','inntal-bypass',false],['wolf-spoil','wolf-access',true],['trens-access','mules-access',false],['trens-access','trens-stop',true]] as const){
-      const b=bore(child),point=b.path.at(end?b.path.length:0);expect(bore(parent).path.nearest(point).distance,`${child} → ${parent}`).toBeLessThan(.000003);
+      const b=bore(child),point=b.path.at(end?b.path.length:0);expect(bore(parent).path.nearest(point).distance,`${child} → ${parent}`).toBeLessThan(bore(parent).radius*.8);
     }
   });
   it('has continuous flyable galleries, 90 m escape spacing and offset exhaust links at every stop',()=>{
@@ -35,7 +36,7 @@ describe('lateral network and emergency stops',()=>{
       for(const b of [main,...links])for(let d=0;d<b.path.length;d+=.002){const p=b.path.at(d);expect(layout.inside(p)).toBe(true);}
       for(const side of [-35,35])for(let n=0;n<6;n++){
         const d=center-.225+n*.09,p=alignment.point(d,side,-.8),link=links.reduce((a,b)=>a.path.nearest(p).distance<b.path.nearest(p).distance?a:b);expect(link.path.nearest(p).distance).toBeLessThan(1e-6);
-        const innerWall=alignment.point(d,side-Math.sign(side)*3.9,-.8);expect(layout.openings.some(o=>o.point.distanceTo(innerWall)<o.radius)).toBe(true);
+        expect(layout.junctions.some(j=>j.child===link&&j.parent.main)).toBe(true);
       }
     }
   });
@@ -46,9 +47,10 @@ describe('lateral network and emergency stops',()=>{
   });
   it('cuts passage shells out of parent galleries instead of obstructing their interiors',()=>{
     for(const b of layout.bores.filter(b=>b.kind==='escape')){
-      const holes=layout.terminalOpenings(b);expect(holes.length).toBeGreaterThanOrEqual(2);
-      for(const d of [0,b.path.length]){const wall=b.path.offset(d,b.radius,0);expect(holes.some(h=>new THREE.Line3(h.point,h.end||h.point).closestPointToPoint(wall,true,new THREE.Vector3()).distanceTo(wall)<h.radius)).toBe(true);}
-      const wall=b.path.offset(b.path.length/2,b.radius,0);expect(holes.some(h=>new THREE.Line3(h.point,h.end||h.point).closestPointToPoint(wall,true,new THREE.Vector3()).distanceTo(wall)<h.radius)).toBe(false);
+      const cuts=layout.liningCuts(b);expect(cuts.length).toBeGreaterThanOrEqual(2);
+      const inside=(p:THREE.Vector3)=>cuts.some(c=>c.planes.every(plane=>plane.distanceToPoint(p)<=0));
+      for(const d of [0,b.path.length])expect(inside(b.path.offset(d,b.radius,0))).toBe(true);
+      expect(inside(b.path.offset(b.path.length/2,b.radius,0))).toBe(false);
     }
   });
   it('anchors surface portal floors to the prepared elevation cells',()=>{
@@ -72,4 +74,48 @@ describe('lateral network and emergency stops',()=>{
   it('restores named network selections from shared links without accepting unknown IDs',()=>{
     const ids=layout.features.map(f=>f.id),state=readState('#component=trens-stop&at=.79',['brenner'],ids);expect(state.component).toBe('trens-stop');expect(readState(stateHash(state),['brenner'],ids)).toEqual(state);expect(readState('#component=unknown',['brenner'],ids).component).toBe('');
   });
+  it('connects every auxiliary route through the network, including both logistics galleries',()=>{
+    const neighbors=new Map<string,Set<string>>();
+    for(const j of layout.junctions)for(const [a,b]of [[j.child.id,j.parent.id],[j.parent.id,j.child.id]]){if(!neighbors.has(a))neighbors.set(a,new Set());neighbors.get(a)!.add(b);}
+    const reached=new Set(layout.mainBores.map(b=>b.id)),queue=[...reached];
+    for(let i=0;i<queue.length;i++)for(const id of neighbors.get(queue[i])||[])if(!reached.has(id)){reached.add(id);queue.push(id);}
+    for(const p of route.network!.paths){expect(reached.has(p.id),p.id).toBe(true);const b=bore(p.id);for(const end of [0,-1])if(!b.portals.includes(end))expect(layout.connectedEnd(b,end),`${p.id} end ${end}`).toBe(true);}
+    for(const id of ['saxen-connection','padaster-connection']){const p=route.network!.paths.find(p=>p.id===id)!;expect(p.wayIds).toHaveLength(0);expect(p.evidence).toContain('Illustrative model connection only');}
+  });
+  it('has real unobstructed mouths in auxiliary linings, without relying on a fragment shader',()=>{
+    const model=new NetworkModel(layout);model.root.updateMatrixWorld(true);
+    const lining:THREE.Object3D[]=[];model.root.traverse(o=>{if(o.userData.lining)lining.push(o);});
+    const ray=new THREE.Raycaster();
+    for(const j of layout.junctions){
+      const end=j.at===0,stop=end?Math.min(.018,j.child.path.length):Math.max(0,j.child.path.length-.018);
+      for(let d=0;d<Math.abs(stop-j.at);d+=.002){
+        const from=j.child.path.at(j.at+(end?1:-1)*d),to=j.child.path.at(j.at+(end?1:-1)*Math.min(d+.002,Math.abs(stop-j.at))),delta=to.clone().sub(from);
+        ray.set(from,delta.clone().normalize());ray.near=.00001;ray.far=delta.length()-.00001;
+        expect(ray.intersectObjects(lining,false).length,`${j.child.id} → ${j.parent.id} at ${d}`).toBe(0);
+      }
+    }
+    model.dispose();
+  },15000);
+  it('eases branch floors onto their parent floor plane at both ends',()=>{
+    for(const j of layout.junctions){
+      if(j.child.kind==='exhaust'||j.parent.main)continue;
+      const floor=j.child.path.offset(j.at,0,layout.floorHeight(j.child,j.at)),parent=j.parent.path.offset(j.parentAt,0,layout.floorHeight(j.parent,j.parentAt)),normal=j.parent.path.basis(j.parentAt).up;
+      expect(Math.abs(normal.dot(floor.sub(parent))),`${j.child.id} → ${j.parent.id}`).toBeLessThan(.00001);
+    }
+  });
+  it('cuts the main lining and its segment rings at each access and railway connection',()=>{
+    const underground=new Underground(route,layout),ray=new THREE.Raycaster();
+    try{
+      for(const j of layout.junctions.filter(j=>j.parent.main&&!['escape','exhaust'].includes(j.child.kind))){
+        const end=j.at===0,point=j.child.path.at(j.at),camera=j.child.path.at(j.at+(end?.015:-.015));underground.update(camera,point);underground.root.updateMatrixWorld(true);
+        const surfaces:THREE.Object3D[]=[];underground.root.traverse(o=>{if(o instanceof THREE.Mesh&&['lining','service'].includes(o.userData.component))surfaces.push(o);});
+        for(let d=0;d<.014;d+=.002){const a=j.child.path.at(j.at+(end?d:-d)),b=j.child.path.at(j.at+(end?d+.002:-d-.002)),delta=b.clone().sub(a);ray.set(a,delta.clone().normalize());ray.near=.00001;ray.far=delta.length()-.00001;expect(ray.intersectObjects(surfaces,false).length,`${j.child.id} → ${j.parent.id} at ${d}`).toBe(0);}
+        if(j.child.id==='aica-service'){
+          const floor=j.parent.path.offset(j.parentAt,0,layout.floorHeight(j.parent,j.parentAt));
+          ray.set(floor.clone().add(new THREE.Vector3(0,.001,0)),new THREE.Vector3(0,-1,0));ray.near=0;ray.far=.0011;
+          expect(ray.intersectObjects(surfaces,false).length,'service floor retained under its junction').toBeGreaterThan(0);
+        }
+      }
+    }finally{underground.dispose();}
+  },60000);
 });

@@ -11,7 +11,8 @@ import {WorldTiles,drapeUV,landscapeTexture} from './world/tiles';
 import {Atmosphere} from './world/atmosphere';
 import {TunnelReveal} from './world/reveal';
 import {NetworkLayout} from './world/network-layout';
-import {NetworkModel} from './world/network-model';
+import {NetworkModel,openingShader} from './world/network-model';
+import {boreVolume,cutGeometry,localCuts} from './world/junction-geometry';
 import {Underground,CHUNK_KM} from './world/underground';
 import {coarseTube} from './world/alignment';
 import {componentById} from './detail/catalog';
@@ -36,7 +37,7 @@ export class AtlasScene {
   private labels:{el:HTMLButtonElement;landmark:Landmark}[]=[];
   private observer:ResizeObserver;private events=new AbortController();private raf=0;private disposed=false;
   private state:AppState;private lastEmit=0;private pointer=new THREE.Vector2();private raycaster=new THREE.Raycaster();
-  private terrainUniforms={terrainOpacity:{value:.7},terrainVisibility:{value:1},revealCenter:{value:new THREE.Vector3()},revealRadius:{value:50},corridorMask:{value:new THREE.DataTexture(new Uint8Array([255]),1,1,THREE.RedFormat)}};
+  private terrainUniforms={terrainOpacity:{value:.7},terrainVisibility:{value:1},portalApproach:{value:0},revealCenter:{value:new THREE.Vector3()},revealRadius:{value:50},corridorMask:{value:new THREE.DataTexture(new Uint8Array([255]),1,1,THREE.RedFormat)}};
 
   constructor(private host:HTMLElement,private meta:TerrainMeta,private heights:Uint16Array,private route:RouteData,state:AppState,private callbacks:Callbacks){
     this.state={...state};this.network=new NetworkLayout(route);this.networkModel=new NetworkModel(this.network);this.scene.add(this.networkModel.root);this.reveal=new TunnelReveal(route,this.network);this.renderer=new THREE.WebGLRenderer({antialias:true,alpha:true,powerPreference:'high-performance'});
@@ -54,7 +55,9 @@ export class AtlasScene {
     host.prepend(canvas);
     this.scene.traverse(o=>{if(o instanceof THREE.Light)o.layers.enable(1);});
     this.underground=new Underground(route,this.network);this.scene.add(this.underground.root);
-    this.surroundings=new WorldTiles(p=>this.coarseGround(p),()=>this.requestRender(),callbacks.status,callbacks.features,mesh=>this.configureTerrain(mesh));
+    const clearings=this.network.portalOpenings.flatMap(o=>[0,1/3,2/3,1].map(t=>{const p=o.point.clone().lerp(o.end||o.point,t);return {x:p.x,z:p.z,radius:o.radius+.012};}));
+    const portalCuts=this.network.portalOpenings.map(o=>boreVolume(o.point,o.end!,o.radius));
+    this.surroundings=new WorldTiles(p=>this.coarseGround(p),()=>this.requestRender(),callbacks.status,callbacks.features,mesh=>this.configureTerrain(mesh),clearings,(geometry,origin)=>cutGeometry(geometry,localCuts(portalCuts.filter(c=>c.bounds.distanceToPoint(origin)<3.5),new THREE.Matrix4().makeScale(.001,.001,.001).setPosition(origin))));
     this.scene.add(this.surroundings.root);
     this.terrain=this.makeTerrain();this.terrain.userData.coarseTerrain=true;this.configureTerrain(this.terrain,true);this.scene.add(this.terrain);
     void this.surroundings.ready.then(async()=>{const overview=this.surroundings.manifest?.overview;if(!overview||this.disposed)return;try{const texture=await landscapeTexture(`${import.meta.env.BASE_URL}data/world/${overview.image}`,this.events.signal);if(this.disposed){texture.dispose();return;}drapeUV(this.terrain.geometry,overview.uvCorners);const m=this.terrain.material as THREE.MeshStandardMaterial;m.vertexColors=false;m.color.set('#ffffff');m.map=texture;m.needsUpdate=true;this.requestRender();}catch{}});
@@ -83,22 +86,26 @@ export class AtlasScene {
   }
   private configureTerrain(mesh:THREE.Mesh,coarse=false){
     const material=mesh.material as THREE.MeshStandardMaterial;material.transparent=true;material.depthWrite=true;material.forceSinglePass=true;mesh.renderOrder=3;mesh.userData.terrain=true;
+    mesh.geometry.computeBoundingBox();mesh.updateMatrix();const bounds=mesh.geometry.boundingBox!.clone().applyMatrix4(mesh.matrix);
+    const portals=this.network.portalOpenings.filter(o=>bounds.intersectsBox(new THREE.Box3().setFromPoints([o.point,o.end||o.point]).expandByScalar(o.radius)));
     material.onBeforeCompile=shader=>{
       Object.assign(shader.uniforms,this.terrainUniforms,{tileHoles:this.surroundings.holes,viewReveal:{value:this.reveal.texture},revealResolution:this.revealResolution});
       shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 atlasWorld;').replace('#include <begin_vertex>','#include <begin_vertex>\natlasWorld=(modelMatrix*vec4(transformed,1.0)).xyz;');
-      shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 atlasWorld; uniform float terrainOpacity; uniform float terrainVisibility; uniform vec3 revealCenter; uniform float revealRadius; uniform vec3 tileHoles[16]; uniform sampler2D corridorMask; uniform sampler2D viewReveal; uniform vec2 revealResolution;');
+      shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 atlasWorld; uniform float terrainOpacity; uniform float terrainVisibility; uniform float portalApproach; uniform vec3 revealCenter; uniform float revealRadius; uniform vec3 tileHoles[16]; uniform sampler2D corridorMask; uniform sampler2D viewReveal; uniform vec2 revealResolution;');
       shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
         ${coarse?'for(int i=0;i<16;i++){if(abs(atlasWorld.x-tileHoles[i].x)<tileHoles[i].z && abs(atlasWorld.z-tileHoles[i].y)<tileHoles[i].z)discard;}':''}
         float outside=smoothstep(revealRadius*.35,revealRadius,distance(atlasWorld.xz,revealCenter.xz));
         float corridor=texture2D(corridorMask,(atlasWorld.xz+vec2(18.,34.))/vec2(36.,72.)).r;
         float pathVisibility=min(mix(.22,1.,smoothstep(.07,.30,corridor)),mix(1.,.18,texture2D(viewReveal,gl_FragCoord.xy/revealResolution).a));
         diffuseColor.a*=min(pathVisibility,mix(terrainOpacity,1.0,outside))*terrainVisibility;
+        diffuseColor.a=mix(diffuseColor.a,terrainVisibility,portalApproach);
         if(diffuseColor.a<.004)discard;
         float grain=fract(sin(dot(floor(atlasWorld.xz*1600.0),vec2(12.9898,78.233)))*43758.5453);
         float closeDetail=1.0-smoothstep(.03,.25,distance(cameraPosition,atlasWorld));
         diffuseColor.rgb*=1.0+(grain-.5)*.11*closeDetail;`);
+      openingShader(shader,portals,'atlasWorld');
     };
-    material.customProgramCacheKey=()=>coarse?'atlas-terrain-coarse':'atlas-terrain-local';material.needsUpdate=true;
+    material.customProgramCacheKey=()=>`atlas-terrain-${coarse?'coarse':'local'}-${portals.length}`;material.needsUpdate=true;
   }
   private clipCoarse(material:THREE.Material){
     material.onBeforeCompile=shader=>{
@@ -117,7 +124,7 @@ export class AtlasScene {
     const alignment=this.underground.alignment,length=alignment.west.length;
     class Curve extends THREE.Curve<THREE.Vector3>{constructor(private x:number,private y:number){super();}getPoint(t:number,target=new THREE.Vector3()){return target.copy(alignment.point(t*length,this.x,this.y));}}
     for(const[x,y,radius,color,id]of [[-35,0,.0044,0x83cdd2,'lining'],[35,0,.0044,0x83cdd2,'lining'],[0,-12,.0033,0xa99ccd,'service']] as const){
-      const curve=new Curve(x,y),geometry=coarseTube(alignment,x,y,radius);
+      const curve=new Curve(x,y),bore=this.network.mainBores.find(b=>b.id===(x===-35?'main-west':x===35?'main-east':'main-service'))!,geometry=cutGeometry(coarseTube(alignment,x,y,radius),this.network.liningCuts(bore));
       const material=new THREE.MeshStandardMaterial({color,roughness:.8});this.clipCoarse(material);
       const mesh=new THREE.Mesh(geometry,material);mesh.userData.component=id;mesh.userData.coarse=true;this.scene.add(mesh);
       this.line(Array.from({length:600},(_,i)=>curve.getPoint(i/599)),color,this.traces);
@@ -154,6 +161,7 @@ export class AtlasScene {
       this.surroundings.update(camera.position,target,range);
       const mainDistance=this.underground.update(camera.position,target),nearestNetwork=this.network.nearest(camera.position),distance=Math.min(mainDistance,nearestNetwork?.distance??Infinity);
       const inside=this.underground.inside(camera.position)||this.network.inside(camera.position),ground=this.surroundings.elevation(camera.position);
+      this.terrainUniforms.portalApproach.value=this.network.portalProximity(camera.position);
       this.networkModel.update(camera.position,inside);
       this.surroundings.setUnderground(inside);
       const below=camera.position.y<ground-.02;this.reveal.update(camera,!below);
@@ -226,7 +234,7 @@ export class AtlasScene {
     if(frame){const range='position'in feature?.52:Math.max(.4,bore.path.length*.65),{right,forward}=bore.path.basis(bore.path.length/2);this.navigation.travel(point.clone().addScaledVector(right,range*.72).addScaledVector(forward,range*.3).add(new THREE.Vector3(0,range*.62,0)),point);}
     this.requestRender();
   }
-  enterNetwork(id:string){const bore=this.network.bores.find(b=>b.id===id);if(!bore)return;this.inspectNetwork(id,false);const d=bore.kind==='station'?bore.path.length/2:Math.min(.08,bore.path.length/2),height=-bore.radius*.6+.00165;this.navigation.travel(bore.path.offset(d,0,height),bore.path.offset(Math.min(bore.path.length,d+.025),0,height));}
+  enterNetwork(id:string){const bore=this.network.bores.find(b=>b.id===id);if(!bore)return;this.inspectNetwork(id,false);const d=bore.kind==='station'?bore.path.length/2:Math.min(.08,bore.path.length/2);this.navigation.travel(bore.path.offset(d,0,this.network.floorHeight(bore,d)+.00165),bore.path.offset(Math.min(bore.path.length,d+.025),0,this.network.floorHeight(bore,Math.min(bore.path.length,d+.025))+.00165));}
   clearInspection(){this.selectedNetwork='';this.networkModel.highlight('');this.underground.highlight('');this.surroundings.clearSelection();this.requestRender();}
   approachTunnel(){const p=this.underground.alignment.point(this.navigation.progress*this.underground.alignment.west.length);this.navigation.frame(p,.12);}
   enterTunnel(){const distance=this.navigation.progress*this.underground.alignment.west.length;this.navigation.travel(this.underground.alignment.point(distance,-35,-1),this.underground.alignment.point(Math.min(this.underground.alignment.west.length,distance+.025),-35,-1));}

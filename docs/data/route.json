@@ -2260,7 +2260,7 @@
   "licenseUrl": "https://opendatacommons.org/licenses/odbl/1-0/",
   "attribution": "© OpenStreetMap contributors",
   "network": {
-    "version": 1,
+    "version": 2,
     "osmTimestamp": "2026-12-26T17:58:06Z",
     "license": "ODbL-1.0",
     "attribution": "© OpenStreetMap contributors",
@@ -14872,6 +14872,120 @@
         "evidence": "OSM horizontal alignment. Vertical profile, bore size, terminal connections and fittings are illustrative; portal floors follow the terrain model."
       },
       {
+        "id": "saxen-connection",
+        "name": "Saxen works connection",
+        "kind": "logistics",
+        "radiusM": 3.2,
+        "wayIds": [],
+        "points": [
+          {
+            "x": -1.6483452,
+            "y": 1.1019558,
+            "z": -6.1260457
+          },
+          {
+            "x": -1.6252404,
+            "y": 1.1000529,
+            "z": -6.1355937
+          },
+          {
+            "x": -1.6021355,
+            "y": 1.09815,
+            "z": -6.1451418
+          },
+          {
+            "x": -1.5790307,
+            "y": 1.0962471,
+            "z": -6.1546899
+          },
+          {
+            "x": -1.5559258,
+            "y": 1.0943442,
+            "z": -6.164238
+          },
+          {
+            "x": -1.532821,
+            "y": 1.0924413,
+            "z": -6.173786
+          },
+          {
+            "x": -1.5097161,
+            "y": 1.0905384,
+            "z": -6.1833341
+          },
+          {
+            "x": -1.4866113,
+            "y": 1.0886355,
+            "z": -6.1928822
+          },
+          {
+            "x": -1.4635064,
+            "y": 1.0867326,
+            "z": -6.2024303
+          },
+          {
+            "x": -1.4404016,
+            "y": 1.0848298,
+            "z": -6.2119784
+          },
+          {
+            "x": -1.4172967,
+            "y": 1.0829269,
+            "z": -6.2215264
+          },
+          {
+            "x": -1.4016047,
+            "y": 1.0816345,
+            "z": -6.2280112
+          }
+        ],
+        "portals": [],
+        "terminalLinksM": [
+          0,
+          0
+        ],
+        "source": "https://www.bbt-se.com/en/brenner-base-tunnel/project-overview/",
+        "description": "An illustrative connecting gallery between the saxen logistics and wolf access. This connection is not mapped or surveyed.",
+        "evidence": "Illustrative model connection only. No OSM way or as-built alignment is supplied; the mapped source tunnels remain separate records."
+      },
+      {
+        "id": "padaster-connection",
+        "name": "Padaster works connection",
+        "kind": "logistics",
+        "radiusM": 3.2,
+        "wayIds": [],
+        "points": [
+          {
+            "x": -1.5104853,
+            "y": 1.1288697,
+            "z": -6.8790534
+          },
+          {
+            "x": -1.4910254,
+            "y": 1.1269497,
+            "z": -6.8947477
+          },
+          {
+            "x": -1.4715654,
+            "y": 1.1250296,
+            "z": -6.910442
+          },
+          {
+            "x": -1.4597587,
+            "y": 1.1238647,
+            "z": -6.919964
+          }
+        ],
+        "portals": [],
+        "terminalLinksM": [
+          0,
+          0
+        ],
+        "source": "https://www.bbt-se.com/en/brenner-base-tunnel/project-overview/",
+        "description": "An illustrative connecting gallery between the padaster logistics and wolf spoil. This connection is not mapped or surveyed.",
+        "evidence": "Illustrative model connection only. No OSM way or as-built alignment is supplied; the mapped source tunnels remain separate records."
+      },
+      {
         "id": "aica-service",
         "name": "Aica service-tunnel approach",
         "kind": "service",
@@ -17185,6 +17299,10 @@
         "radiusM": 5
       }
     ],
-    "limitations": "Principal mapped routes and three illustrative emergency stops. Not an exhaustive construction/as-built model; unmapped temporary workings and exact junction layouts are unavailable."
+    "limitations": "Principal mapped routes and three illustrative emergency stops. Saxen and Padaster connecting galleries are illustrative model links, not mapped or surveyed routes. Not an exhaustive construction/as-built model; unmapped temporary workings and exact junction layouts are unavailable."
+  },
+  "portalElevationsM": {
+    "north": 610.839232,
+    "south": 776.73464
   }
 }

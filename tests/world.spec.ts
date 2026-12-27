@@ -99,7 +99,7 @@ test('all 15 engineering systems can be approached, explained and cleared in the
 
 test('all three emergency stops have connected interiors in the same world',async({page})=>{
   test.setTimeout(180000);const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});await ready(page);
-  await expect(page.locator('#network-select option[value]:not([value=""])')).toHaveCount(17);
+  await expect(page.locator('#network-select option[value]:not([value=""])')).toHaveCount(19);
   for(const id of ['innsbruck-stop','st-jodok-stop','trens-stop']){
     await panel(page);await page.selectOption('#network-select',id);await expect(page.locator('#stage')).toHaveAttribute('data-network',id,{timeout:20000});
     await expect(page.locator('#selection-peek')).toContainText('emergency stop');await expect(page.locator('#inspection-description')).toContainText('not a passenger station');await expect(page.locator('#inspection-evidence')).toContainText('illustrative');

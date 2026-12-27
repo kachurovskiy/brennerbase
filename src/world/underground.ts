@@ -6,7 +6,7 @@ import {TunnelModel} from '../detail/tunnel-model';
 import {disposeObject} from '../detail/geometry';
 import type {RouteData} from '../data/types';
 import {NetworkLayout} from './network-layout';
-import {openingShader} from './network-model';
+import {boreVolume,cutGeometry,localCuts,type CutVolume} from './junction-geometry';
 
 interface Chunk {model:TunnelModel;start:number;end:number;center:number}
 /** Bounded sliding window: only three detailed sections exist, wherever the visitor flies. */
@@ -24,7 +24,7 @@ export class Underground {
   nearestDistance(camera:THREE.Vector3){const p=this.alignment.west.nearest(camera);return camera.distanceTo(this.alignment.point(p*this.alignment.west.length));}
   update(camera:THREE.Vector3,target:THREE.Vector3){
     const distance=this.nearestDistance(camera);
-    this.cutaway.value=this.inside(camera)||this.network?.inside(camera)?0:1;
+    this.cutaway.value=this.inside(camera)||this.network?.inside(camera)||(this.network?.portalProximity(camera)||0)>0?0:1;
     this.detail=distance<(this.detail?.8:.6);
     if(!this.detail){if(this.chunks.size)this.clear();return distance;}
     const fraction=this.alignment.west.nearest(camera.distanceTo(target)<.3?target:camera);
@@ -43,15 +43,29 @@ export class Underground {
         for(const child of group.children)if(child.userData.smallDetail)child.visible=nearby;
       }
     }
-    // One metre of overlap hides numerical seams; clipping follows chainage, not map Z.
-    this.clip.value.set(min+.001,max-.001);return distance;
+    this.clip.value.set(min,max);return distance;
   }
   private add(index:number){
     const start=index*CHUNK_KM,end=Math.min(this.alignment.west.length,start+CHUNK_KM),center=(start+end)/2;
     const access=!this.network&&this.route.branches.some(b=>Math.abs(this.alignment.west.nearest(b.points.at(-1)!)*this.alignment.west.length-center)<CHUNK_KM/2);
     const atStation=this.network?.stations.some(s=>Math.abs(s.position*this.alignment.west.length-center)<s.lengthM/2000+CHUNK_KM/2);
-    const model=new TunnelModel({length:(end-start)*1000,shaft:index%3===1&&!atStation,access,openRoof:false});
+    const model=new TunnelModel({length:(end-start)*1000,shaft:index%3===1&&!atStation,access,openRoof:false,junctionCuts:!!this.network});
     const origin=this.alignment.section(center).center,sections=new Map<number,ReturnType<TunnelAlignment['section']>>();
+    const worldMatrix=new THREE.Matrix4().makeScale(.001,.001,.001).setPosition(origin);
+    const mouths=this.network?.mainCuts(origin,CHUNK_KM/2+.07)||[],crossing=boreVolume(this.alignment.point(center,-35,-.8),this.alignment.point(center,35,-.8),.00165);
+    const shaftActive=index%3===1&&!atStation;
+    const shaftCuts=shaftActive?[boreVolume(this.alignment.point(center,0,-12),this.alignment.point(center,0,-.8),.0009)]:[];
+    const nicheCuts=shaftActive?[boreVolume(this.alignment.point(center+.027,1,-12),this.alignment.point(center+.027,9,-12),.002)]:[];
+    const passageWalls:CutVolume[]=[],passageFloors:CutVolume[]=[];let crossesStation=false;
+    if(this.network)for(const bore of [...this.network.mainBores,...this.network.bores.filter(b=>b.kind==='station')]){
+      const near=bore.path.nearest(origin);if(near.distance>.07)continue;
+      if(bore.kind==='station'&&near.distance<bore.radius)crossesStation=true;
+      passageWalls.push(...this.network.volumes(bore,near.at-.015,near.at+.015));
+      passageFloors.push(...this.network.volumes(bore,near.at-.015,near.at+.015,bore.main?(bore.kind==='rail'?.003095:.0021):this.network.floorWidth(bore,near.at),true));
+    }
+    const liningCuts=localCuts([...mouths,...(this.network?[crossing,...shaftCuts,...nicheCuts]:[])],worldMatrix),fittingCuts=localCuts(mouths,worldMatrix),crossWalls=localCuts([...passageWalls,...shaftCuts],worldMatrix),crossFloors=localCuts([...passageFloors,...shaftCuts],worldMatrix);
+    const shaftWalls=localCuts([...passageWalls,crossing],worldMatrix),nicheWalls=localCuts(passageWalls,worldMatrix);
+    const railMouths=localCuts(this.network?.railMouthCuts(origin,CHUNK_KM/2+.07)||[],worldMatrix);
     const warp=(p:THREE.Vector3)=>{
       const z=+p.z.toFixed(5);let s=sections.get(z);if(!s){s=this.alignment.section(center+z/1000);sections.set(z,s);}
       const x=lateralOffset(p.x,s.width*1000);
@@ -64,11 +78,14 @@ export class Underground {
         if(!(object instanceof THREE.Mesh))continue;
         object.updateMatrix();const material=object.material as THREE.Material;
         if(object instanceof THREE.InstancedMesh){
+          let kept=0;
           for(let i=0;i<object.count;i++){
             object.getMatrixAt(i,instance);const source=object.matrix.clone().multiply(instance),p=new THREE.Vector3().setFromMatrixPosition(source),at=warp(p);
+            if(id==='lining'&&liningCuts.some(c=>c.planes.every(plane=>plane.distanceToPoint(at)<4.4)))continue;
             const x=warp(p.clone().add(new THREE.Vector3(1,0,0))).sub(at),z=warp(p.clone().add(new THREE.Vector3(0,0,1))).sub(at);
-            const linear=new THREE.Matrix4().makeBasis(x,new THREE.Vector3(0,1,0),z);source.setPosition(0,0,0);linear.multiply(source).setPosition(at);object.setMatrixAt(i,linear);
+            const linear=new THREE.Matrix4().makeBasis(x,new THREE.Vector3(0,1,0),z);source.setPosition(0,0,0);linear.multiply(source).setPosition(at);object.setMatrixAt(kept++,linear);
           }
+          object.count=kept;
           object.position.set(0,0,0);object.rotation.set(0,0,0);object.scale.set(1,1,1);object.updateMatrix();
           object.instanceMatrix.needsUpdate=true;object.computeBoundingSphere();object.computeBoundingBox();object.userData.smallDetail=true;continue;
         }
@@ -86,10 +103,12 @@ export class Underground {
               if(ab>=bc&&ab>=ca){const m=a.clone().add(b).multiplyScalar(.5),nm=na.clone().add(nb).normalize();triangle(a,m,c,na,nm,nc,depth+1);triangle(m,b,c,nm,nb,nc,depth+1);}
               else if(bc>=ca){const m=b.clone().add(c).multiplyScalar(.5),nm=nb.clone().add(nc).normalize();triangle(a,b,m,na,nb,nm,depth+1);triangle(a,m,c,na,nm,nc,depth+1);}
               else{const m=c.clone().add(a).multiplyScalar(.5),nm=nc.clone().add(na).normalize();triangle(a,b,m,na,nb,nm,depth+1);triangle(m,b,c,nm,nb,nc,depth+1);}
-            }else for(const[p,n]of [[a,na],[b,nb],[c,nc]]){out.push(...warp(p).toArray());heightOut.push(p.y);const right=sections.get(+p.z.toFixed(5))!.right;normalOut.push(right.x*n.x-right.z*n.z,n.y,right.z*n.x+right.x*n.z);}
+            }else for(const[p,n]of [[a,na],[b,nb],[c,nc]]){const world=warp(p);if(id==='crosspassage'&&material.userData.tunnelFloor&&crossesStation)world.y-=.125*(1-THREE.MathUtils.smoothstep(Math.abs(p.x),3,8));out.push(...world.toArray());heightOut.push(p.y);const right=sections.get(+p.z.toFixed(5))!.right;normalOut.push(right.x*n.x-right.z*n.z,n.y,right.z*n.x+right.x*n.z);}
           };
           for(let v=0;v<positions.count;v+=3)triangle(new THREE.Vector3().fromBufferAttribute(positions,v),new THREE.Vector3().fromBufferAttribute(positions,v+1),new THREE.Vector3().fromBufferAttribute(positions,v+2),new THREE.Vector3().fromBufferAttribute(normals,v),new THREE.Vector3().fromBufferAttribute(normals,v+1),new THREE.Vector3().fromBufferAttribute(normals,v+2));
-          const warped=new THREE.BufferGeometry();warped.setAttribute('position',new THREE.Float32BufferAttribute(out,3));warped.setAttribute('normal',new THREE.Float32BufferAttribute(normalOut,3));warped.setAttribute('sectionHeight',new THREE.Float32BufferAttribute(heightOut,1));batches.get(material)!.push(warped);
+          const warped=new THREE.BufferGeometry();warped.setAttribute('position',new THREE.Float32BufferAttribute(out,3));warped.setAttribute('normal',new THREE.Float32BufferAttribute(normalOut,3));warped.setAttribute('sectionHeight',new THREE.Float32BufferAttribute(heightOut,1));
+          const cuts=id==='crosspassage'?(material.userData.tunnelFloor?crossFloors:crossWalls):id==='shaft'?shaftWalls:id==='niche'?nicheWalls:id==='walkways'?railMouths:id==='service'&&material.userData.tunnelFloor?[]:['lining','service','cables','firewater','lighting','power'].includes(id)?liningCuts:id==='doors'?fittingCuts:[];
+          batches.get(material)!.push(cutGeometry(warped,cuts));
           if(nonIndexed!==geometry)nonIndexed.dispose();geometry.dispose();
         }
         object.geometry.dispose();group.remove(object);
@@ -99,13 +118,11 @@ export class Underground {
     const configured=new Set<THREE.Material>();
     for(const[id,group]of model.groups)group.traverse(o=>{if(!(o instanceof THREE.Mesh))return;const m=o.material as THREE.MeshStandardMaterial;if(configured.has(m))return;configured.add(m);
       const roof=['lining','service','crosspassage'].includes(id),roofY=id==='service'?-12:id==='crosspassage'?-.8:0;
-      const openings=roof?this.network?.openingSpheres(origin,CHUNK_KM/2+.065)||[]:[];
       m.onBeforeCompile=shader=>{
         shader.uniforms.openRoof=this.cutaway;
         shader.vertexShader=shader.vertexShader.replace('#include <common>',`#include <common>\nvarying vec3 tunnelWorld;${roof?'attribute float sectionHeight; varying float tunnelHeight;':''}`).replace('#include <worldpos_vertex>',`#include <worldpos_vertex>\nvec4 tp=vec4(transformed,1.);\n#ifdef USE_INSTANCING\ntp=instanceMatrix*tp;\n#endif\ntunnelWorld=(modelMatrix*tp).xyz;${roof?'tunnelHeight=sectionHeight;':''}`);
         shader.fragmentShader=shader.fragmentShader.replace('#include <common>',`#include <common>\nvarying vec3 tunnelWorld;uniform float openRoof;${roof?'varying float tunnelHeight;':''}`).replace('#include <color_fragment>',`#include <color_fragment>\n${roof?`if(openRoof>.5&&tunnelHeight>${roofY+.3})discard;`:''}\nfloat grain=fract(sin(dot(floor(tunnelWorld*18000.),vec3(12.9898,78.233,37.719)))*43758.5453);float patches=sin(tunnelWorld.x*1700.)*sin(tunnelWorld.y*1100.)*sin(tunnelWorld.z*2200.);diffuseColor.rgb*=.96+grain*.05+patches*.025;`);
-        openingShader(shader,openings,'tunnelWorld');
-      };m.customProgramCacheKey=()=>`tunnel-surface-${id}-${Math.min(48,openings.length)}`;
+      };m.customProgramCacheKey=()=>`tunnel-surface-${id}`;
     });
     model.root.scale.setScalar(.001);model.root.position.copy(origin);model.root.name=`tunnel-section-${index}`;
     this.root.add(model.root);this.chunks.set(index,{model,start,end,center});this.highlight(this.selected);

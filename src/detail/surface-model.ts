@@ -25,7 +25,7 @@ export class SurfaceModel {
   private buildingsMesh?: THREE.Mesh;
   private facade?:THREE.InstancedMesh;private facadeOwners:number[]=[];
   private facadeAt={x:Infinity,z:Infinity,height:Infinity};private buildingCenters:{x:number;z:number}[]=[];
-  constructor(public data: SurfaceData, private heights: Uint16Array,private options:{elevation?:(x:number,z:number)=>number;terrain?:boolean;detailAt?:{x:number;z:number;height?:number}}={}) {
+  constructor(public data: SurfaceData, private heights: Uint16Array,private options:{elevation?:(x:number,z:number)=>number;terrain?:boolean;detailAt?:{x:number;z:number;height?:number};treeClearings?:{x:number;z:number;radius:number}[];clipRoads?:(g:THREE.BufferGeometry)=>THREE.BufferGeometry}={}) {
     for (const id of ['terrain','buildings','trees','roads']) {
       const group = new THREE.Group(); group.userData.component = id;
       this.groups.set(id, group); this.root.add(group);
@@ -159,11 +159,11 @@ export class SurfaceModel {
     }
     for(const[vertices,color]of [[roadVertices,'#52514b'],[railVertices,'#454940'],[waterVertices,'#426d6d']] as const){
       const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));geometry.computeVertexNormals();
-      const mesh=surfaceMesh(new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({color,roughness:1,side:THREE.DoubleSide})));mesh.userData.component='roads';this.groups.get('roads')!.add(mesh);
+      const mesh=surfaceMesh(new THREE.Mesh(this.options.clipRoads?.(geometry)||geometry,new THREE.MeshStandardMaterial({color,roughness:1,side:THREE.DoubleSide})));mesh.userData.component='roads';this.groups.get('roads')!.add(mesh);
     }
   }
   private buildTrees() {
-    this.treeRecords=woodlandTrees(this.data);const count=this.treeRecords.length;if(!count)return;
+    this.treeRecords=woodlandTrees(this.data).filter(t=>!this.options.treeClearings?.some(c=>(t.x-c.x)**2+(t.z-c.z)**2<(c.radius+t.height*.4)**2));const count=this.treeRecords.length;if(!count)return;
     const silhouette=treeSilhouette(),a=new THREE.PlaneGeometry(1,1);a.translate(0,.5,0);const b=a.clone().rotateY(Math.PI/2),g=mergeGeometries([a,b])!;a.dispose();b.dispose();
     this.treeGeometry=g;this.canopyGeometry=g.clone().scale(1.7,1.15,1.7);
     const material=new THREE.MeshBasicMaterial({map:silhouette,alphaTest:.45,side:THREE.DoubleSide});

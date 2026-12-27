@@ -13,7 +13,9 @@ function path(points){const distances=[0];for(let i=1;i<points.length;i++)distan
   return{points,length,distances,at(d){d=clamp(d,0,length);let i=1;while(i<points.length-1&&distances[i]<d)i++;const t=(d-distances[i-1])/(distances[i]-distances[i-1]||1),a=points[i-1],b=points[i];return{x:a.x+(b.x-a.x)*t,y:(a.y||0)+((b.y||0)-(a.y||0))*t,z:a.z+(b.z-a.z)*t};},nearest(p){let best=Infinity,d=0;for(let i=1;i<points.length;i++){const a=points[i-1],b=points[i],dx=b.x-a.x,dz=b.z-a.z,t=clamp(((p.x-a.x)*dx+(p.z-a.z)*dz)/(dx*dx+dz*dz||1),0,1),v=Math.hypot(p.x-a.x-t*dx,p.z-a.z-t*dz);if(v<best){best=v;d=distances[i-1]+t*(distances[i]-distances[i-1]);}}return d;}};
 }
 const west=path(route.tubes[0].points),east=path(route.tubes[1].points),summit=route.landmarks.find(l=>l.id==='brenner').position*west.length;
-const level=d=>(d<=summit?600+190*d/summit:790-45*(d-summit)/(west.length-summit))/1000+.0023;
+route.portalElevationsM={north:((await ground(west.at(0)))+(await ground(east.at(0))))*500,south:((await ground(west.at(west.length)))+(await ground(east.at(east.length))))*500};
+const smooth=t=>{t=clamp(t,0,1);return t*t*(3-2*t);};
+const level=d=>((d<=summit?600+190*d/summit:790-45*(d-summit)/(west.length-summit))+(route.portalElevationsM.north-600)*(1-smooth(d/2))+(route.portalElevationsM.south-745)*(1-smooth((west.length-d)/2)))/1000+.0023;
 function main(d,lane=-35,drop=0){const w=west.at(d),e=east.at(east.nearest(w)),t=(lane+35)/70;return{x:w.x+(e.x-w.x)*t,y:level(d)+drop,z:w.z+(e.z-w.z)*t};}
 async function ground(p){const cell=world.tiles.find(t=>p.x*1000>=t.bounds.minX&&p.x*1000<=t.bounds.maxX&&p.z*1000>=t.bounds.minZ&&p.z*1000<=t.bounds.maxZ);if(!cell)throw Error('Portal outside terrain');
   if(!heightCache.has(cell.id)){const bytes=await readFile('public/data/world/'+cell.terrain);heightCache.set(cell.id,new Uint16Array(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)));}
@@ -72,6 +74,17 @@ const tp=mapped([1320093191,420549821]),td=stations.find(s=>s.id==='trens-stop')
 await add('trens-access','Trens emergency access','rescue',[1320093191,420549821],5,{reverse:true,start:nearest('mules-access',tp.at(-1)),end:main(td+.25,0),source:h61,description:'An underground access route from the Mules works to the Trens emergency stop. The terminal links to the modeled caverns are illustrative.'});
 for(const [id,name,way]of [['saxen-logistics','Saxener logistics tunnel',421266665],['padaster-logistics','Padaster logistics tunnel',421266663]])await add(id,name,'logistics',[way],4.5,{portals:[0,-1],description:'A mapped construction logistics tunnel near the Wolf works, with surface portals at both ends.',source:'https://www.bbt-se.com/en/brenner-base-tunnel/bbt-history/'});
 const spoil=mapped([421266659]);await add('wolf-spoil','Wolf spoil-removal tunnel','logistics',[421266659],3.5,{end:nearest('wolf-access',spoil.at(-1)),portals:[0],source:'https://www.bbt-se.com/en/newsroom/detail/wolf-the-past-year-in-figures/'});
+// These short links make the illustrative model traversable. They are deliberately
+// separate from mapped ways: no surveyed connection between these works is claimed.
+for(const [id,name,from,to,fromEnd]of [
+  ['saxen-connection','Saxen works connection','saxen-logistics','wolf-access',true],
+  ['padaster-connection','Padaster works connection','padaster-logistics','wolf-spoil',false]]){
+  const source=path(paths.find(p=>p.id===from).points),parent=path(paths.find(p=>p.id===to).points);
+  const a=source.at(fromEnd?source.length-.04:.04),at=clamp(parent.nearest(a),.04,parent.length-.04),b=parent.at(at);
+  await add(id,name,'logistics',[],3.2,{points:[a,b],start:a,end:b,
+    description:`An illustrative connecting gallery between the ${from.replaceAll('-',' ')} and ${to.replaceAll('-',' ')}. This connection is not mapped or surveyed.`,
+    evidence:'Illustrative model connection only. No OSM way or as-built alignment is supplied; the mapped source tunnels remain separate records.'});
+}
 // Retain the mapped Aica approach only; the lower main service bore is already rendered.
 const aica=mapped([207740528]);let cut=aica.findIndex((p,i)=>i>1&&Math.hypot(p.x-main(west.nearest(p),0).x,p.z-main(west.nearest(p),0).z)<.025);if(cut<0)throw Error('No Aica/main junction');
 const ap=aica.slice(0,cut+1),ae=main(west.nearest(ap.at(-1)),0,-.012);
@@ -80,7 +93,7 @@ const sd=stations.find(s=>s.id==='st-jodok-stop').position*west.length;
 const cross=Array.from({length:41},(_,i)=>{const t=i/40,s=t*t*(3-2*t);return main(sd+.35+t*.5,-35+70*s);});
 await add('st-jodok-crossover','St. Jodok rail crossover','rail',[],4.5,{points:cross,start:cross[0],end:cross.at(-1),description:'An illustrative railway crossover near St. Jodok allows trains to move between the main tubes.',evidence:'The crossover function is documented by BBT. This connecting curve, chainage, section and vertical profile are illustrative.'});joins.push({point:cross[0],radiusM:5},{point:cross.at(-1),radiusM:5});
 const rounded=(key,value)=>typeof value==='number'?Math.round(value*1e7)/1e7:value;
-route.network={version:1,osmTimestamp:raw.osm3s.timestamp_osm_base,license:'ODbL-1.0',attribution:'© OpenStreetMap contributors',paths,stations,joins,limitations:'Principal mapped routes and three illustrative emergency stops. Not an exhaustive construction/as-built model; unmapped temporary workings and exact junction layouts are unavailable.'};
+route.network={version:2,osmTimestamp:raw.osm3s.timestamp_osm_base,license:'ODbL-1.0',attribution:'© OpenStreetMap contributors',paths,stations,joins,limitations:'Principal mapped routes and three illustrative emergency stops. Saxen and Padaster connecting galleries are illustrative model links, not mapped or surveyed routes. Not an exhaustive construction/as-built model; unmapped temporary workings and exact junction layouts are unavailable.'};
 route.quality='Main tubes and principal lateral routes follow OpenStreetMap horizontal alignments. Heights, terminal links, the St. Jodok crossover and emergency-stop interiors are illustrative.';
 route.method='Connected OSM main tubes and curated named OSM access, rescue, bypass and logistics routes, transformed to local UTM32N. Illustrative vertical profiles join terrain-anchored portals to the modeled main bores. Unmapped terminal links are reported separately in metres.';
 await writeFile('public/data/route.json',JSON.stringify(route,rounded,2));

@@ -41,7 +41,7 @@ export class WorldTiles {
   // Cache CPU topology only. Each tile owns one GPU index buffer for its entire lifetime.
   private lodIndices=new Map<number,THREE.BufferAttribute>();
   private candidates:{cell:WorldCell;distance:number;priority:number}[]=[];private direction=new THREE.Vector3();
-  constructor(private ground:(p:Point)=>number,private wake:()=>void,private onStatus:(message:string)=>void,private onFeatures:()=>void,private configure:(mesh:THREE.Mesh)=>void){
+  constructor(private ground:(p:Point)=>number,private wake:()=>void,private onStatus:(message:string)=>void,private onFeatures:()=>void,private configure:(mesh:THREE.Mesh)=>void,private treeClearings:{x:number;z:number;radius:number}[]=[],private clipRoads?:(g:THREE.BufferGeometry,origin:THREE.Vector3)=>THREE.BufferGeometry){
     this.root.name='streamed-world';this.ready=this.loadManifest();
     window.addEventListener('online',()=>this.retry(),{signal:this.abort.signal});
   }
@@ -153,7 +153,9 @@ export class WorldTiles {
       // Yield before CPU geometry work so loading feedback can paint.
       await new Promise(resolve=>setTimeout(resolve,16));if(this.disposed||abort.signal.aborted||this.tiles.get(tile.cell.id)!==tile)return;
       const detailAt=this.detailAt(tile,this.lastCamera);
-      const model=new SurfaceModel(data,new Uint16Array(),{terrain:false,elevation:(x,z)=>this.sample(tile,x,z)-data.baseElevation,detailAt});
+      const treeClearings=this.treeClearings.filter(c=>Math.abs(c.x-tile.cell.center.x)<data.halfSize/1000+c.radius&&Math.abs(c.z-tile.cell.center.z)<data.halfSize/1000+c.radius).map(c=>({x:(c.x-tile.cell.center.x)*1000,z:(c.z-tile.cell.center.z)*1000,radius:c.radius*1000}));
+      const origin=new THREE.Vector3(tile.cell.center.x,data.baseElevation/1000,tile.cell.center.z);
+      const model=new SurfaceModel(data,new Uint16Array(),{terrain:false,elevation:(x,z)=>this.sample(tile,x,z)-data.baseElevation,detailAt,treeClearings,clipRoads:this.clipRoads?g=>this.clipRoads!(g,origin):undefined});
       model.root.scale.setScalar(.001);model.root.position.set(tile.cell.center.x,data.baseElevation/1000,tile.cell.center.z);model.root.traverse(o=>{o.userData.area=tile.cell.id;if(o instanceof THREE.Mesh){o.castShadow=!o.userData.distantTrees;o.receiveShadow=true;}});
       model.root.visible=!this.underground;tile.model=model;this.root.add(model.root);this.failures.delete(key);this.onFeatures();
     }catch{if(!this.disposed&&!abort.signal.aborted&&this.tiles.get(tile.cell.id)===tile)this.failed(key);}
