@@ -46,3 +46,13 @@ Junction geometry is prepared when sections load and stays within the existing t
 - **All 21 browser scenarios pass**, including underground navigation, the three emergency stops, sharing/reload, terrain GPU stability, asset recovery, mobile controls, fallback behavior and automated accessibility checks.
 
 Geometry and vertical profiles remain illustrative, not an engineering survey or construction inventory.
+
+## Responsive surface transitions
+
+Main and auxiliary tunnel detail now builds in a shared Web Worker. Geometry buffers transfer to the renderer, shaders prepare before a section appears, and cancelled jobs cannot replace the current view. Basic shells and floors remain visible during loading. Detail starts preparing before its display threshold; bounded caches retain up to six main sections and six auxiliary windows, with at most three of each active.
+
+The underground lamp stays in the lighting setup and changes intensity, avoiding shader variants when entering or leaving a tube. Surface detail resumes one cell per frame, uses distance above or below the ground, and skips hidden scenery and shadow refreshes underground.
+
+- The original isolated Chromium probe blocked for **1,971 ms on entry and 1,882 ms on a repeat dive**. At the same route position, the updated probe's longest synchronous update was **0.8 ms**, with a maximum animation-frame gap of **38 ms** while detail arrived. A separate emergency-stop probe also loaded auxiliary detail, reused cached sections and retained the same shader programs through all transitions. These are isolated software-Chromium measurements, not full-scene hardware frame rates.
+- **66 unit tests pass**, including transferred world transforms, instanced geometry and picking, stale-job cancellation, cache bounds, disposal and gradual scenery refresh. TypeScript and the production build pass.
+- **10 targeted browser scenarios pass**, covering responsive movement while detail loads, repeated surface transitions, all 15 engineering systems, all three emergency stops, mapped access routes, sharing, terrain stability and recovery, phone controls, and graphics fallback.

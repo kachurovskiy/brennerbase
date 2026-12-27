@@ -21,7 +21,7 @@ export function terrainIndices(size:number,step:number){
   }
   return new THREE.BufferAttribute(size*size<65536?new Uint16Array(index):new Uint32Array(index),1);
 }
-interface Tile {cell:WorldCell;mesh:THREE.Mesh;heights:Float32Array;texture?:THREE.Texture;model?:SurfaceModel;contextPending?:AbortController;imagePending?:AbortController}
+interface Tile {cell:WorldCell;mesh:THREE.Mesh;heights:Float32Array;texture?:THREE.Texture;model?:SurfaceModel;lastDetail?:{x:number;z:number;height:number};contextPending?:AbortController;imagePending?:AbortController}
 export function drapeUV(geometry:THREE.BufferGeometry,corners:number[][]){
   const uv=geometry.getAttribute('uv');for(let i=0;i<uv.count;i++){const u=uv.getX(i),v=1-uv.getY(i);uv.setXY(i,THREE.MathUtils.lerp(THREE.MathUtils.lerp(corners[0][0],corners[1][0],u),THREE.MathUtils.lerp(corners[2][0],corners[3][0],u),v),THREE.MathUtils.lerp(THREE.MathUtils.lerp(corners[0][1],corners[1][1],u),THREE.MathUtils.lerp(corners[2][1],corners[3][1],u),v));}uv.needsUpdate=true;
 }
@@ -82,18 +82,26 @@ export class WorldTiles {
     for(const cell of nearby){if(this.pending.size>=4)break;if(!this.tiles.has(cell.id)&&this.canLoad('terrain:'+cell.id)&&!this.pending.has(cell.id))void this.load(cell);}
     let loadingContexts=[...this.tiles.values()].filter(t=>t.contextPending).length;
     let loadingImages=[...this.tiles.values()].filter(t=>t.imagePending).length;
+    let updatedDetail=false,remainingDetail=false;
     // Load in the same near/ahead order as terrain, not completion order of old requests.
     for(const cell of nearby){const tile=this.tiles.get(cell.id);if(!tile)continue;
       this.updateTerrainDetail(tile,camera);
       if(loadingImages<4&&!tile.texture&&!tile.imagePending&&this.canLoad('image:'+cell.id)){loadingImages++;void this.loadImage(tile);}
       if(loadingContexts<2&&!tile.model&&!tile.contextPending&&this.canLoad('context:'+cell.id)){loadingContexts++;void this.loadContext(tile);}
-      if(tile.model?.root.visible){const detail=this.detailAt(tile,camera);tile.model.updateDetail(detail.x,detail.z,detail.height);}
+      if(tile.model?.root.visible){
+        const detail=this.detailAt(tile,camera),previous=tile.lastDetail;
+        if(!previous||Math.hypot(detail.x-previous.x,detail.z-previous.z,detail.height-previous.height)>=80){
+          if(updatedDetail)remainingDetail=true;
+          else {tile.model.updateDetail(detail.x,detail.z,detail.height);tile.lastDetail=detail;updatedDetail=true;}
+        }
+      }
     }
     let i=0;for(const tile of this.tiles.values())if(tile.mesh.visible)this.holes.value[i++].set(tile.cell.center.x,tile.cell.center.z,this.manifest.tileSizeM/2000);
     while(i<16)this.holes.value[i++].set(1e6,1e6,0);
     const contexts=[...this.tiles.values()].filter(t=>t.model).length;
     this.status(this.failures.size?'Some scenery unavailable · retrying automatically':this.pending.size||loadingContexts||loadingImages?`Streaming landscape · ${this.tiles.size} terrain / ${contexts} scenery cells ready`:`${this.tiles.size} terrain cells · ${contexts} scenery cells · satellite landscape`);
     this.scheduleRetry();
+    if(remainingDetail)this.wake();
   }
   private updateTerrainDetail(tile:Tile,camera:THREE.Vector3){
     const geometry=tile.mesh.geometry,half=this.manifest!.tileSizeM/2000;
@@ -110,7 +118,7 @@ export class WorldTiles {
   }
   private detailAt(tile:Tile,camera:THREE.Vector3){
     const x=(camera.x-tile.cell.center.x)*1000,z=(camera.z-tile.cell.center.z)*1000;
-    return {x,z,height:Math.max(0,camera.y*1000-this.sample(tile,x,z))};
+    return {x,z,height:Math.abs(camera.y*1000-this.sample(tile,x,z))};
   }
   private async load(cell:WorldCell){
     const abort=new AbortController(),key='terrain:'+cell.id,retry=this.attempt(key);this.pending.set(cell.id,abort);
@@ -157,7 +165,7 @@ export class WorldTiles {
       const origin=new THREE.Vector3(tile.cell.center.x,data.baseElevation/1000,tile.cell.center.z);
       const model=new SurfaceModel(data,new Uint16Array(),{terrain:false,elevation:(x,z)=>this.sample(tile,x,z)-data.baseElevation,detailAt,treeClearings,clipRoads:this.clipRoads?g=>this.clipRoads!(g,origin):undefined});
       model.root.scale.setScalar(.001);model.root.position.set(tile.cell.center.x,data.baseElevation/1000,tile.cell.center.z);model.root.traverse(o=>{o.userData.area=tile.cell.id;if(o instanceof THREE.Mesh){o.castShadow=!o.userData.distantTrees;o.receiveShadow=true;}});
-      model.root.visible=!this.underground;tile.model=model;this.root.add(model.root);this.failures.delete(key);this.onFeatures();
+      model.root.visible=!this.underground;tile.model=model;tile.lastDetail=detailAt;this.root.add(model.root);this.failures.delete(key);this.onFeatures();
     }catch{if(!this.disposed&&!abort.signal.aborted&&this.tiles.get(tile.cell.id)===tile)this.failed(key);}
     finally{if(tile.contextPending===abort)tile.contextPending=undefined;if(!this.disposed)this.wake();}
   }
@@ -184,7 +192,7 @@ export class WorldTiles {
   get buildingCount(){return[...this.tiles.values()].reduce((sum,t)=>sum+(t.model?.data.buildings.length||0),0);}
   get treeCount(){return[...this.tiles.values()].reduce((sum,t)=>sum+(t.model?.treeCount||0),0);}
   get settled(){return !!this.manifest&&!!this.wanted.size&&!this.pending.size&&!this.failures.size&&[...this.wanted].every(id=>!!this.tiles.get(id)?.model&&!!this.tiles.get(id)?.texture);}
-  setUnderground(inside:boolean){this.underground=inside;for(const tile of this.tiles.values())if(tile.model)tile.model.root.visible=!inside;}
+  setUnderground(inside:boolean){if(this.underground===inside)return;this.underground=inside;for(const tile of this.tiles.values())if(tile.model)tile.model.root.visible=!inside;}
   retry(){for(const failure of this.failures.values()){failure.at=0;failure.attempt=0;}clearTimeout(this.retryTimer);this.retryAt=Infinity;this.wake();}
   private status(text:string){if(text!==this.statusText){this.statusText=text;this.onStatus(text);}}
   private remove(tile:Tile){tile.contextPending?.abort();tile.imagePending?.abort();this.root.remove(tile.mesh);disposeObject(tile.mesh);releaseTexture(tile.texture);if(tile.model){this.root.remove(tile.model.root);tile.model.dispose();}this.onFeatures();}

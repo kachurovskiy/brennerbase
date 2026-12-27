@@ -14,6 +14,7 @@ export class Atmosphere {
     this.sky.position.copy(camera.position);this.sky.visible=!inside&&!below;
     this.ambient.intensity=inside?.65:1.8;this.sun.intensity=inside?.35:2.7;
     const center=camera.position.clone();center.y=ground;this.sun.target.position.copy(center);this.sun.position.copy(center).add(new THREE.Vector3(-1.4,2,-1.2));
-    this.lamp.position.copy(camera.position);this.lamp.visible=inside;
+    // Keep the light count constant: changing visibility recompiles lit materials on entry.
+    this.lamp.position.copy(camera.position);this.lamp.intensity=inside?.00009:0;
   }
 }

@@ -43,15 +43,19 @@ export class TunnelAlignment {
 
 /** Rings share the detailed model's cross-section basis and exact chunk boundaries. */
 export function coarseTube(alignment:TunnelAlignment,x:number,y:number,radius:number){
+  return coarseProfile(alignment,x,y,Array.from({length:33},(_,i)=>{const a=i/32*Math.PI*2;return [Math.cos(a)*radius*1000,Math.sin(a)*radius*1000];}));
+}
+export function coarseFloor(alignment:TunnelAlignment,x:number,y:number,width:number){return coarseProfile(alignment,x,y,[[-width,0],[width,0]]);}
+function coarseProfile(alignment:TunnelAlignment,x:number,y:number,profile:number[][]){
   const length=alignment.west.length,distances=new Set([0,length]);
   // Keep the mapped bends and exact detail seams; straight distant runs need fewer rings.
   for(let d=.1;d<length;d+=.1)distances.add(d);
   for(const tube of alignment.route.tubes||[{points:alignment.route.main}])for(const point of tube.points)distances.add(alignment.west.nearest(point)*length);
   for(let d=CHUNK_KM;d<length;d+=CHUNK_KM)distances.add(d);
-  const rings=[...distances].sort((a,b)=>a-b),positions:number[]=[],chainage:number[]=[],indices:number[]=[],sides=32;
+  const rings=[...distances].sort((a,b)=>a-b),positions:number[]=[],chainage:number[]=[],indices:number[]=[],sides=profile.length-1;
   for(const d of rings){const section=alignment.section(d);for(let i=0;i<=sides;i++){
-    const a=i/sides*Math.PI*2,offset=lateralOffset(x+Math.cos(a)*radius*1000,section.width*1000)/1000;
-    positions.push(section.center.x+section.right.x*offset,section.center.y+y/1000+Math.sin(a)*radius,section.center.z+section.right.z*offset);chainage.push(d);
+    const offset=lateralOffset(x+profile[i][0],section.width*1000)/1000;
+    positions.push(section.center.x+section.right.x*offset,section.center.y+(y+profile[i][1])/1000,section.center.z+section.right.z*offset);chainage.push(d);
   }}
   for(let r=1;r<rings.length;r++)for(let i=0;i<sides;i++){const a=(r-1)*(sides+1)+i,b=r*(sides+1)+i;indices.push(a,a+1,b,b,a+1,b+1);}
   const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.setAttribute('chainage',new THREE.Float32BufferAttribute(chainage,1));geometry.setIndex(indices);geometry.computeVertexNormals();return geometry;

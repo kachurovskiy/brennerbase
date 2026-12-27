@@ -14,7 +14,8 @@ import {NetworkLayout} from './world/network-layout';
 import {NetworkModel,openingShader} from './world/network-model';
 import {boreVolume,cutGeometry,localCuts} from './world/junction-geometry';
 import {Underground,CHUNK_KM} from './world/underground';
-import {coarseTube} from './world/alignment';
+import {coarseTube,coarseFloor} from './world/alignment';
+import {DetailStream} from './world/detail-stream';
 import {componentById} from './detail/catalog';
 import {cylinderBetween,disposeObject} from './detail/geometry';
 import type {PickInfo} from './detail/types';
@@ -25,10 +26,11 @@ interface Callbacks {select:(id:string)=>void;inspect:(info:PickInfo,area?:strin
 export class AtlasScene {
   readonly navigation:Navigation;
   readonly surroundings:WorldTiles;
-  private atmosphere=new Atmosphere();private shadowPosition=new THREE.Vector3(Infinity,0,0);private shadowTiles=-1;
+  private atmosphere=new Atmosphere();private shadowPosition=new THREE.Vector3(Infinity,0,0);private shadowTiles=-1;private shadowsHidden=false;
   private reveal:TunnelReveal;private revealResolution={value:new THREE.Vector2(1,1)};
   private scene=new THREE.Scene();private renderer:THREE.WebGLRenderer;
   private underground:Underground;
+  private detailStream:DetailStream;
   readonly network:NetworkLayout;private networkModel:NetworkModel;
   private networkLabels:{el:HTMLButtonElement;id:string;point:THREE.Vector3}[]=[];
   private selectedNetwork='';
@@ -40,7 +42,9 @@ export class AtlasScene {
   private terrainUniforms={terrainOpacity:{value:.7},terrainVisibility:{value:1},portalApproach:{value:0},revealCenter:{value:new THREE.Vector3()},revealRadius:{value:50},corridorMask:{value:new THREE.DataTexture(new Uint8Array([255]),1,1,THREE.RedFormat)}};
 
   constructor(private host:HTMLElement,private meta:TerrainMeta,private heights:Uint16Array,private route:RouteData,state:AppState,private callbacks:Callbacks){
-    this.state={...state};this.network=new NetworkLayout(route);this.networkModel=new NetworkModel(this.network);this.scene.add(this.networkModel.root);this.reveal=new TunnelReveal(route,this.network);this.renderer=new THREE.WebGLRenderer({antialias:true,alpha:true,powerPreference:'high-performance'});
+    this.state={...state};this.network=new NetworkLayout(route);
+    this.detailStream=new DetailStream(route,root=>this.renderer.compileAsync(root,this.navigation.camera,this.scene),()=>callbacks.status('Tunnel detail unavailable. Reload to retry.'));
+    this.networkModel=new NetworkModel(this.network,true,this.detailStream,()=>this.requestRender());this.scene.add(this.networkModel.root);this.reveal=new TunnelReveal(route,this.network);this.renderer=new THREE.WebGLRenderer({antialias:true,alpha:true,powerPreference:'high-performance'});
     this.renderer.setClearColor(0x000000,0);
     this.renderer.outputColorSpace=THREE.SRGBColorSpace;this.renderer.toneMapping=THREE.ACESFilmicToneMapping;this.renderer.toneMappingExposure=1.05;
     this.renderer.shadowMap.enabled=true;this.renderer.shadowMap.type=THREE.PCFSoftShadowMap;this.renderer.shadowMap.autoUpdate=false;
@@ -54,7 +58,7 @@ export class AtlasScene {
     canvas.setAttribute('aria-label','Open world. Drag to look, W A S D to fly in the direction you face, Q and E descend and ascend, Shift boosts four times, C slows for precise inspection. F captures the mouse; Escape releases it. Wheel moves forward and backward.');
     host.prepend(canvas);
     this.scene.traverse(o=>{if(o instanceof THREE.Light)o.layers.enable(1);});
-    this.underground=new Underground(route,this.network);this.scene.add(this.underground.root);
+    this.underground=new Underground(route,this.network,this.detailStream,()=>this.requestRender());this.scene.add(this.underground.root);
     const clearings=this.network.portalOpenings.flatMap(o=>[0,1/3,2/3,1].map(t=>{const p=o.point.clone().lerp(o.end||o.point,t);return {x:p.x,z:p.z,radius:o.radius+.012};}));
     const portalCuts=this.network.portalOpenings.map(o=>boreVolume(o.point,o.end!,o.radius));
     this.surroundings=new WorldTiles(p=>this.coarseGround(p),()=>this.requestRender(),callbacks.status,callbacks.features,mesh=>this.configureTerrain(mesh),clearings,(geometry,origin)=>cutGeometry(geometry,localCuts(portalCuts.filter(c=>c.bounds.distanceToPoint(origin)<3.5),new THREE.Matrix4().makeScale(.001,.001,.001).setPosition(origin))));
@@ -125,8 +129,11 @@ export class AtlasScene {
     class Curve extends THREE.Curve<THREE.Vector3>{constructor(private x:number,private y:number){super();}getPoint(t:number,target=new THREE.Vector3()){return target.copy(alignment.point(t*length,this.x,this.y));}}
     for(const[x,y,radius,color,id]of [[-35,0,.0044,0x83cdd2,'lining'],[35,0,.0044,0x83cdd2,'lining'],[0,-12,.0033,0xa99ccd,'service']] as const){
       const curve=new Curve(x,y),bore=this.network.mainBores.find(b=>b.id===(x===-35?'main-west':x===35?'main-east':'main-service'))!,geometry=cutGeometry(coarseTube(alignment,x,y,radius),this.network.liningCuts(bore));
-      const material=new THREE.MeshStandardMaterial({color,roughness:.8});this.clipCoarse(material);
+      const material=new THREE.MeshStandardMaterial({color,roughness:.8,side:THREE.DoubleSide});this.clipCoarse(material);
       const mesh=new THREE.Mesh(geometry,material);mesh.userData.component=id;mesh.userData.coarse=true;this.scene.add(mesh);
+      // A complete, lightweight interior remains navigable while worker-built detail arrives.
+      const height=id==='service'?-1.875:-2.65,width=Math.sqrt((radius*1000)**2-height**2),floorMaterial=new THREE.MeshStandardMaterial({color:'#818b81',roughness:1,side:THREE.DoubleSide});this.clipCoarse(floorMaterial);
+      const floor=new THREE.Mesh(coarseFloor(alignment,x,y+height,width),floorMaterial);floor.userData.component=id;floor.userData.coarse=true;this.scene.add(floor);
       this.line(Array.from({length:600},(_,i)=>curve.getPoint(i/599)),color,this.traces);
     }
     const passages:THREE.BufferGeometry[]=[],mat=new THREE.MeshStandardMaterial({color:0xb8a68d,roughness:.85});this.clipCoarse(mat);
@@ -158,16 +165,18 @@ export class AtlasScene {
     this.raf=requestAnimationFrame(time=>{
       this.raf=0;if(this.disposed||document.hidden)return;
       const moving=this.navigation.update(time),camera=this.navigation.camera,target=this.navigation.controls.target,range=this.navigation.range;
+      const inside=this.underground.inside(camera.position)||this.network.inside(camera.position),ground=this.surroundings.elevation(camera.position),below=camera.position.y<ground-.02,concealed=inside||below;
+      this.surroundings.setUnderground(concealed);
       this.surroundings.update(camera.position,target,range);
       const mainDistance=this.underground.update(camera.position,target),nearestNetwork=this.network.nearest(camera.position),distance=Math.min(mainDistance,nearestNetwork?.distance??Infinity);
-      const inside=this.underground.inside(camera.position)||this.network.inside(camera.position),ground=this.surroundings.elevation(camera.position);
       this.terrainUniforms.portalApproach.value=this.network.portalProximity(camera.position);
       this.networkModel.update(camera.position,inside);
-      this.surroundings.setUnderground(inside);
-      const below=camera.position.y<ground-.02;this.reveal.update(camera,!below);
+      this.reveal.update(camera,!below);
       this.atmosphere.update(camera,ground,inside,below);(this.scene.background as THREE.Color).set(inside?'#101519':below?'#26333b':'#a9bdc6');
       (this.scene.fog as THREE.FogExp2).color.set(inside?'#151d22':below?'#26333b':'#a9bdc6');(this.scene.fog as THREE.FogExp2).density=inside?18:below?.18:.055;
-      if(camera.position.distanceTo(this.shadowPosition)>.04||this.shadowTiles!==this.surroundings.contextCount){this.renderer.shadowMap.needsUpdate=true;this.shadowPosition.copy(camera.position);this.shadowTiles=this.surroundings.contextCount;}
+      if(concealed)this.renderer.shadowMap.needsUpdate=false;
+      else if(this.shadowsHidden||camera.position.distanceTo(this.shadowPosition)>.04||this.shadowTiles!==this.surroundings.contextCount){this.renderer.shadowMap.needsUpdate=true;this.shadowPosition.copy(camera.position);this.shadowTiles=this.surroundings.contextCount;}
+      this.shadowsHidden=concealed;
       this.navigation.updateClipping(Math.abs(camera.position.y-ground),Math.min(this.underground.alignment.boreDistance(camera.position),nearestNetwork?.distance??Infinity));
       const closest=this.underground.alignment.west.nearest(target),center=this.underground.alignment.point(closest*this.underground.alignment.west.length);
       const networkTarget=this.network.nearest(target);this.terrainUniforms.revealCenter.value.copy(networkTarget&&networkTarget.distance<center.distanceTo(target)?networkTarget.point:center);
@@ -246,5 +255,5 @@ export class AtlasScene {
   focusCanvas(){this.renderer.domElement.focus({preventScroll:true});}
   captureCamera(){return this.navigation.snapshot().pose;}
   restoreCamera(values:number[]){return this.navigation.restore(values);}
-  dispose(){this.disposed=true;cancelAnimationFrame(this.raf);this.events.abort();this.observer.disconnect();this.navigation.dispose();this.underground.dispose();this.networkModel.dispose();this.surroundings.dispose();const texture=(this.terrain.material as THREE.MeshStandardMaterial).map;if(texture){(texture.image as ImageBitmap)?.close?.();texture.dispose();}this.terrainUniforms.corridorMask.value.dispose();this.reveal.dispose();disposeObject(this.scene);this.renderer.dispose();this.renderer.domElement.remove();this.labels.forEach(l=>l.el.remove());this.networkLabels.forEach(l=>l.el.remove());}
+  dispose(){this.disposed=true;cancelAnimationFrame(this.raf);this.events.abort();this.observer.disconnect();this.navigation.dispose();this.underground.dispose();this.networkModel.dispose();this.detailStream.dispose();this.surroundings.dispose();const texture=(this.terrain.material as THREE.MeshStandardMaterial).map;if(texture){(texture.image as ImageBitmap)?.close?.();texture.dispose();}this.terrainUniforms.corridorMask.value.dispose();this.reveal.dispose();disposeObject(this.scene);this.renderer.dispose();this.renderer.domElement.remove();this.labels.forEach(l=>l.el.remove());this.networkLabels.forEach(l=>l.el.remove());}
 }

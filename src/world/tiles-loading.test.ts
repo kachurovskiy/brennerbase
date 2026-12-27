@@ -9,7 +9,7 @@ vi.mock('../detail/surface-model',async()=>{
   return {SurfaceModel:class {
     root=new Group();treeCount=9;
     constructor(public data:SurfaceData){}
-    updateDetail(){}dispose(){this.root.clear();}
+    updateDetail=vi.fn();dispose(){this.root.clear();}
   }};
 });
 const manifest:WorldManifest={size:3,tileSizeM:4000,tiles:[{id:'one',name:'Forest',center:{x:0,z:0},terrain:'one.bin',image:'one.jpg',context:'one.json',uvCorners:[[0,1],[1,1],[0,0],[1,0]],buildings:0,mappedTrees:9,forestPolygons:1}],places:[],counts:{buildings:0,mappedTrees:9},overview:{image:'overview.jpg',uvCorners:[]}};
@@ -30,6 +30,19 @@ function fixture(failures:Record<string,number>={},override?:(file:string,attemp
 const flush=()=>vi.advanceTimersByTimeAsync(30);
 
 describe('scenery request recovery',()=>{
+  it('resumes nearby scenery detail one cell per frame after an underground trip',async()=>{
+    const data={...manifest,tiles:[0,1,2].map(i=>({...manifest.tiles[0],id:String(i),center:{x:i*4,z:0},terrain:`${i}.bin`,image:`${i}.jpg`,context:`${i}.json`}))};
+    fixture({},undefined,data);await world!.ready;await flush();await flush();
+    const tiles=[...(world as any).tiles.values()] as {model:{updateDetail:ReturnType<typeof vi.fn>}}[];
+    expect(tiles).toHaveLength(3);tiles.forEach(t=>t.model.updateDetail.mockClear());
+    const wake=vi.spyOn(world as any,'wake').mockImplementation(()=>{});
+    world!.setUnderground(true);camera.x=1;world!.update(camera,target,1);
+    expect(tiles.reduce((n,t)=>n+t.model.updateDetail.mock.calls.length,0)).toBe(0);
+    world!.setUnderground(false);world!.update(camera,target,1);
+    expect(tiles.reduce((n,t)=>n+t.model.updateDetail.mock.calls.length,0)).toBe(1);expect(wake).toHaveBeenCalled();
+    world!.update(camera,target,1);world!.update(camera,target,1);
+    expect(tiles.reduce((n,t)=>n+t.model.updateDetail.mock.calls.length,0)).toBe(3);
+  });
   it('keeps trees and buildings when imagery fails and retries imagery without rebuilding scenery',async()=>{
     const {counts,requests}=fixture({'one.jpg':2});await world!.ready;await flush();
     expect(world!.ids).toEqual(['one']);expect(world!.treeCount).toBe(9);expect(world!.settled).toBe(false);

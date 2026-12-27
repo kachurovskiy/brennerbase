@@ -64,8 +64,10 @@ test('scenery streams across all six places with bounded memory and searchable b
 
 test('the same camera enters a complete tube and flies through its interior',async({page})=>{
   await ready(page);await page.locator('canvas').evaluate(e=>e.setAttribute('data-original','yes'));await panel(page);await page.click('#enter-tunnel');await expect(page.locator('#stage')).toHaveAttribute('data-inside','true',{timeout:20000});
-  await expect(page.locator('#stage')).toHaveAttribute('data-sections','3');expect((await pose(page))[1]).toBeGreaterThan(.6);expect((await pose(page))[1]).toBeLessThan(.793);const start=await pose(page);
+  expect((await pose(page))[1]).toBeGreaterThan(.6);expect((await pose(page))[1]).toBeLessThan(.793);const start=await pose(page);
   await page.locator('canvas').focus();await page.keyboard.down('w');await expect.poll(async()=>Math.hypot((await pose(page))[0]-start[0],(await pose(page))[2]-start[2]),{timeout:20000}).toBeGreaterThan(.00005);await page.keyboard.up('w');await page.keyboard.press('Escape');
+  // Flight remains available while neighboring worker-built sections arrive progressively.
+  await expect(page.locator('#stage')).toHaveAttribute('data-sections','3',{timeout:20000});
   await expect(page.locator('#stage')).toHaveAttribute('data-inside','true');await expect(page.locator('canvas')).toHaveAttribute('data-original','yes');await page.click('#reset-view');await expect(page.locator('#stage')).toHaveAttribute('data-inside','false');await expect(page.locator('#stage')).toHaveAttribute('data-sections','0');
 });
 
@@ -93,7 +95,7 @@ test('towns and woodland remain populated away from Innsbruck',async({page})=>{
 
 test('all 15 engineering systems can be approached, explained and cleared in the world',async({page})=>{
   test.setTimeout(120000);await ready(page);const ids=await page.locator('#component-select option').evaluateAll(o=>o.map(v=>(v as HTMLOptionElement).value).filter(Boolean));expect(ids).toHaveLength(15);
-  for(const id of ids){await system(page,id);await expect(page.locator('#stage')).toHaveAttribute('data-sections','3');await expect(page.locator('#inspection-kind')).toHaveText('ILLUSTRATIVE ENGINEERING');await expect(page.locator('canvas')).toHaveCount(1);}
+  for(const id of ids){await system(page,id);await expect(page.locator('#stage')).toHaveAttribute('data-sections','3',{timeout:20000});await expect(page.locator('#inspection-kind')).toHaveText('ILLUSTRATIVE ENGINEERING');await expect(page.locator('canvas')).toHaveCount(1);}
   await page.click('#selection-peek');await expect(page.locator('#inspection-name')).toBeVisible();await page.click('#clear-inspection');await expect(page.locator('#selection-peek')).toBeHidden();
 });
 
@@ -124,7 +126,7 @@ test('ground visibility and a selected close-up survive sharing and reload, paus
 });
 
 test('a missing streamed tile can be retried while the regional world stays navigable',async({page})=>{
-  await page.route('**/data/world/4-9.bin',r=>r.fulfill({status:503,body:'Unavailable'}));await ready(page);await expect(page.locator('#flight-detail-status')).toContainText('unavailable',{timeout:30000});await page.click('#approach-tunnel');await expect(page.locator('#stage')).toHaveAttribute('data-sections','3');
+  await page.route('**/data/world/4-9.bin',r=>r.fulfill({status:503,body:'Unavailable'}));await ready(page);await expect(page.locator('#flight-detail-status')).toContainText('unavailable',{timeout:30000});await page.click('#approach-tunnel');await expect(page.locator('#stage')).toHaveAttribute('data-sections','3',{timeout:20000});
   await page.unroute('**/data/world/4-9.bin');await panel(page);await page.locator('.nearby-features summary').click();await page.click('#retry-details');await expect(page.locator('#flight-detail-status')).not.toContainText('unavailable',{timeout:30000});
 });
 

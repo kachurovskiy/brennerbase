@@ -3,6 +3,7 @@ import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {disposeObject,shell as portalShell} from '../detail/geometry';
 import {NetworkLayout,SpatialPath,type NetworkBore,type Opening} from './network-layout';
 import {cutGeometry} from './junction-geometry';
+import type {DetailStream} from './detail-stream';
 
 /** Portal masks remove terrain covering the mouths; tunnel apertures are real geometry. */
 export function openingShader(shader:{uniforms:{[key:string]:THREE.IUniform};fragmentShader:string},openings:Opening[],worldVarying:string){
@@ -29,10 +30,12 @@ interface Detail {root:THREE.Group;key:number}
 export class NetworkModel {
   readonly root=new THREE.Group();private rendered:RenderBore[]=[];private details=new Map<string,Detail>();
   private openRoof={value:1};private selected='';
-  constructor(readonly layout:NetworkLayout){
+  private cache=new Map<string,Detail>();private pending=new Map<string,number>();private wanted=new Map<string,number>();private disposed=false;
+  constructor(readonly layout:NetworkLayout,coarse=true,private stream?:DetailStream,private wake=()=>{}){
     this.root.name='access-and-emergency-network';
     for(const bore of layout.bores){
       const root=new THREE.Group(),roof={value:0},interval={value:new THREE.Vector2(1e6,-1e6)},r=bore.radius;
+      if(!coarse){this.rendered.push({bore,root,roof,interval});continue;}
       root.name=bore.id;this.root.add(root);const material=new THREE.MeshStandardMaterial({color:colors[bore.kind],roughness:.88,side:THREE.DoubleSide});
       // Do not remove the shell at its own open endpoints, only at intersecting routes.
       this.configureShell(material,roof,interval,false);
@@ -54,6 +57,7 @@ export class NetworkModel {
       }
       this.rendered.push({bore,root,roof,interval});
     }
+    if(!coarse)return;
     for(const bore of layout.mainBores)for(const end of [0,-1]){
       const d=end===0?0:bore.path.length,{right,up,forward}=bore.path.basis(d),matrix=new THREE.Matrix4().makeBasis(right,up,forward).setPosition(bore.path.at(d));
       const geometry=bore.portals.includes(end)?portalShell(bore.radius+.00003,.00045,.006,false,[],32):new THREE.CircleGeometry(bore.radius,32);
@@ -74,14 +78,40 @@ export class NetworkModel {
   update(camera:THREE.Vector3,inside:boolean){
     this.openRoof.value=inside||this.layout.portalProximity(camera)>0?0:1;
     const ranked=this.rendered.map(r=>({r,...r.bore.path.nearest(camera)})).sort((a,b)=>a.distance-b.distance);
-    const wanted=new Set<string>();
+    const wanted=new Set<string>();this.wanted.clear();
     for(const {r,distance}of ranked)r.roof.value=distance<.85?1:0;
     for(const {r,distance,at}of ranked.filter(n=>!['escape','exhaust'].includes(n.r.bore.kind)).slice(0,3)){
-      if(distance>.65)continue;wanted.add(r.bore.id);const key=Math.floor(at/.15);
-      if(this.details.get(r.bore.id)?.key!==key){this.removeDetail(r.bore.id);this.addDetail(r,key);}
+      const visible=distance<(this.details.has(r.bore.id)?.8:.65);if(!visible&&(!this.stream||distance>.95))continue;
+      const current=this.details.get(r.bore.id)?.key,key=current!==undefined&&at>current*.15-.02&&at<(current+1)*.15+.02?current:Math.floor(at/.15);
+      this.wanted.set(r.bore.id,key);
+      if(!visible){if(!this.cache.has(`${r.bore.id}:${key}`))this.request(r,key);continue;}wanted.add(r.bore.id);
+      if(this.details.get(r.bore.id)?.key!==key){
+        const cached=this.cache.get(`${r.bore.id}:${key}`);
+        if(cached){this.removeDetail(r.bore.id);this.cache.delete(`${r.bore.id}:${key}`);this.cache.set(`${r.bore.id}:${key}`,cached);this.install(r,cached);}
+        else if(this.stream)this.request(r,key);
+        else {this.removeDetail(r.bore.id);this.addDetail(r,key);}
+      }
     }
     for(const id of this.details.keys())if(!wanted.has(id))this.removeDetail(id);
+    for(const [id,key]of this.pending)if(this.wanted.get(id)!==key){this.stream?.cancel(`network:${id}:${key}`);this.pending.delete(id);}
   }
+  private install(r:RenderBore,detail:Detail){r.interval.value.set(Math.max(0,detail.key*.15-.3),Math.min(r.bore.path.length,detail.key*.15+.45));this.root.add(detail.root);this.details.set(r.bore.id,detail);this.highlight(this.selected);}
+  private request(r:RenderBore,key:number){
+    const id=r.bore.id,previous=this.pending.get(id);if(previous===key)return;
+    if(previous!==undefined)this.stream!.cancel(`network:${id}:${previous}`);
+    this.pending.set(id,key);
+    const accepted=this.stream!.request(`network:${id}:${key}`,{kind:'network',id,index:key},async root=>{
+      if(!root){if(this.pending.get(id)===key)this.pending.delete(id);return;}
+      root.traverse(o=>{if(o instanceof THREE.Mesh&&o.userData.lining)this.configureShell(o.material as THREE.MeshStandardMaterial,r.roof,r.interval,true);});
+      const ready=await this.stream!.ready(root);if(this.pending.get(id)===key)this.pending.delete(id);
+      if(!ready||this.disposed||this.wanted.get(id)!==key){disposeObject(root);return;}
+      if(this.cache.has(`${id}:${key}`)){disposeObject(root);this.wake();return;}
+      this.cache.set(`${id}:${key}`,{root,key});
+      for(const [cacheKey,detail]of this.cache)if(this.cache.size>6&&![...this.details.values()].includes(detail)&&cacheKey!==`${id}:${key}`){disposeObject(detail.root);this.cache.delete(cacheKey);}
+      this.wake();
+    });if(!accepted)this.pending.delete(id);
+  }
+  buildDetail(id:string,key:number){const r=this.rendered.find(r=>r.bore.id===id)!;this.addDetail(r,key);const detail=this.details.get(id)!;this.details.delete(id);this.root.remove(detail.root);return detail.root;}
   private addDetail(rendered:RenderBore,key:number){
     const{bore,interval,roof}=rendered,path=bore.path,r=bore.radius,start=Math.max(0,key*.15-.3),end=Math.min(path.length,key*.15+.45),root=new THREE.Group();
     const lining=new THREE.MeshStandardMaterial({color:colors[bore.kind],roughness:.88,side:THREE.DoubleSide});this.configureShell(lining,roof,interval,true);
@@ -120,8 +150,9 @@ export class NetworkModel {
     root.traverse(o=>{if(o instanceof THREE.Mesh)o.userData.network=bore.feature;});root.name=`network-detail-${bore.id}`;
     interval.value.set(start,end);this.root.add(root);this.details.set(bore.id,{root,key});this.highlight(this.selected);
   }
-  private removeDetail(id:string){const d=this.details.get(id);if(d){this.root.remove(d.root);disposeObject(d.root);this.details.delete(id);}const r=this.rendered.find(r=>r.bore.id===id);r?.interval.value.set(1e6,-1e6);}
+  private removeDetail(id:string){const d=this.details.get(id);if(d){this.root.remove(d.root);if(!this.stream)disposeObject(d.root);this.details.delete(id);}const r=this.rendered.find(r=>r.bore.id===id);r?.interval.value.set(1e6,-1e6);}
   highlight(id:string){this.selected=id;this.root.traverse(o=>{if(o instanceof THREE.Mesh){const m=o.material as THREE.MeshStandardMaterial;if(m.emissiveIntensity===2)return;m.emissive.set(o.userData.network===id?'#466558':'#000000');m.emissiveIntensity=.25;}});}
   get detailCount(){return this.details.size;}
-  dispose(){disposeObject(this.root);this.root.clear();this.details.clear();}
+  get cachedCount(){return this.cache.size;}
+  dispose(){this.disposed=true;for(const [id,key]of this.pending)this.stream?.cancel(`network:${id}:${key}`);this.pending.clear();for(const id of this.details.keys())this.removeDetail(id);for(const detail of this.cache.values())disposeObject(detail.root);this.cache.clear();disposeObject(this.root);this.root.clear();}
 }

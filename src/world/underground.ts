@@ -7,16 +7,18 @@ import {disposeObject} from '../detail/geometry';
 import type {RouteData} from '../data/types';
 import {NetworkLayout} from './network-layout';
 import {boreVolume,cutGeometry,localCuts,type CutVolume} from './junction-geometry';
+import type {DetailStream} from './detail-stream';
 
-interface Chunk {model:TunnelModel;start:number;end:number;center:number}
-/** Bounded sliding window: only three detailed sections exist, wherever the visitor flies. */
+interface Chunk {model:{root:THREE.Group;groups:Map<string,THREE.Group>};start:number;end:number;center:number}
+/** Display three detailed sections; retain a bounded cache for return dives. */
 export class Underground {
   readonly root=new THREE.Group();readonly alignment:TunnelAlignment;
   readonly clip={value:new THREE.Vector2(1e6,-1e6)};
   private chunks=new Map<number,Chunk>();private selected='';
   private activeIndex=-1;private detail=false;
   private cutaway={value:1};
-  constructor(private route:RouteData,private network?:NetworkLayout){this.alignment=network?.alignment||new TunnelAlignment(route);this.root.name='illustrative-underground';}
+  private cache=new Map<number,Chunk>();private pending=new Set<number>();private wanted=new Set<number>();private disposed=false;
+  constructor(private route:RouteData,private network?:NetworkLayout,private stream?:DetailStream,private wake=()=>{}){this.alignment=network?.alignment||new TunnelAlignment(route);this.root.name='illustrative-underground';}
   get count(){return this.chunks.size;}
   get detailed(){return this.detail;}
   get hasSelection(){return !!this.selected&&this.detail;}
@@ -26,26 +28,51 @@ export class Underground {
     const distance=this.nearestDistance(camera);
     this.cutaway.value=this.inside(camera)||this.network?.inside(camera)||(this.network?.portalProximity(camera)||0)>0?0:1;
     this.detail=distance<(this.detail?.8:.6);
-    if(!this.detail){if(this.chunks.size)this.clear();return distance;}
+    if(!this.detail&&(!this.stream||distance>=1.2)){this.wanted.clear();this.cancelPending();if(this.chunks.size)this.clear(!this.stream);return distance;}
     const fraction=this.alignment.west.nearest(camera.distanceTo(target)<.3?target:camera);
     const last=Math.ceil(this.alignment.west.length/CHUNK_KM)-1,index=Math.min(last,Math.floor(fraction*this.alignment.west.length/CHUNK_KM));
-    const wanted=new Set([index-1,index,index+1].filter(i=>i>=0&&i<=last));
-    for(const[i,chunk]of this.chunks)if(!wanted.has(i)){this.root.remove(chunk.model.root);disposeObject(chunk.model.root);this.chunks.delete(i);}
-    for(const i of wanted)if(!this.chunks.has(i))this.add(i);
+    const wanted=this.wanted=new Set([index,index-1,index+1].filter(i=>i>=0&&i<=last));this.cancelPending();
+    if(!this.detail){if(this.chunks.size)this.clear(false);for(const i of wanted)if(!this.cache.has(i))this.request(i);return distance;}
+    for(const[i,chunk]of this.chunks)if(!wanted.has(i)){this.root.remove(chunk.model.root);if(!this.stream)disposeObject(chunk.model.root);this.chunks.delete(i);}
+    for(const i of wanted)if(!this.chunks.has(i)){
+      const cached=this.cache.get(i);
+      if(cached){this.cache.delete(i);this.cache.set(i,cached);this.chunks.set(i,cached);this.root.add(cached.model.root);this.highlight(this.selected);}
+      else if(this.stream)this.request(i);
+      else {const chunk=this.build(i);this.chunks.set(i,chunk);this.root.add(chunk.model.root);this.highlight(this.selected);}
+    }
     this.activeIndex=index;
     let min=Infinity,max=-Infinity;
-    for(const chunk of this.chunks.values()){
+    // Clip only a contiguous run of ready sections. A pending middle section stays coarse.
+    const available=[...this.chunks.keys()].sort((a,b)=>a-b),run:number[]=[];
+    let anchor=this.chunks.has(index)?index:available[0];if(anchor!==undefined){run.push(anchor);for(let i=anchor-1;this.chunks.has(i);i--)run.unshift(i);for(let i=anchor+1;this.chunks.has(i);i++)run.push(i);}
+    for(const [id,chunk]of this.chunks){
+      chunk.model.root.visible=run.includes(id);if(!chunk.model.root.visible)continue;
       min=Math.min(min,chunk.start);max=Math.max(max,chunk.end);
+      const nearby=camera.distanceTo(this.alignment.section(chunk.center).center)<.3;
       // Small fittings are resolved only when they occupy useful screen space.
       for(const[id,group]of chunk.model.groups){
-        const nearby=camera.distanceTo(this.alignment.section(chunk.center).center)<.3;
         group.visible=nearby||['lining','invert','walkways','rails','crosspassage','service','shaft','access','niche'].includes(id)||id===this.selected;
         for(const child of group.children)if(child.userData.smallDetail)child.visible=nearby;
       }
     }
-    this.clip.value.set(min,max);return distance;
+    this.clip.value.set(Number.isFinite(min)?min:1e6,Number.isFinite(max)?max:-1e6);return distance;
   }
-  private add(index:number){
+  private cancelPending(){for(const i of this.pending)if(!this.wanted.has(i)){this.stream?.cancel(`main:${i}`);this.pending.delete(i);}}
+  private request(index:number){
+    if(this.pending.has(index))return;this.pending.add(index);
+    const accepted=this.stream!.request(`main:${index}`,{kind:'main',index},async root=>{
+      if(!root){this.pending.delete(index);return;}
+      this.configure(root);const ready=await this.stream!.ready(root);
+      this.pending.delete(index);if(!ready||this.disposed||!this.wanted.has(index)){disposeObject(root);return;}
+      if(this.cache.has(index)){disposeObject(root);this.wake();return;}
+      const start=index*CHUNK_KM,end=Math.min(this.alignment.west.length,start+CHUNK_KM);
+      this.cache.set(index,{model:{root,groups:new Map(root.children.map(group=>[group.userData.component,group as THREE.Group]))},start,end,center:(start+end)/2});
+      for(const [id,chunk]of this.cache)if(this.cache.size>6&&!this.wanted.has(id)){disposeObject(chunk.model.root);this.cache.delete(id);}
+      this.wake();
+    });if(!accepted)this.pending.delete(index);
+  }
+  /** CPU construction is also used by the worker and geometry regression tests. */
+  build(index:number):Chunk{
     const start=index*CHUNK_KM,end=Math.min(this.alignment.west.length,start+CHUNK_KM),center=(start+end)/2;
     const access=!this.network&&this.route.branches.some(b=>Math.abs(this.alignment.west.nearest(b.points.at(-1)!)*this.alignment.west.length-center)<CHUNK_KM/2);
     const atStation=this.network?.stations.some(s=>Math.abs(s.position*this.alignment.west.length-center)<s.lengthM/2000+CHUNK_KM/2);
@@ -115,26 +142,29 @@ export class Underground {
       }
       for(const[material,geometries]of batches){const merged=mergeGeometries(geometries);geometries.forEach(g=>g.dispose());if(merged){const mesh=new THREE.Mesh(merged,material);mesh.userData.component=id;mesh.userData.smallDetail=smallMaterials.has(material);group.add(mesh);}}
     }
+    this.configure(model.root);
+    model.root.scale.setScalar(.001);model.root.position.copy(origin);model.root.name=`tunnel-section-${index}`;
+    return {model,start,end,center};
+  }
+  private configure(root:THREE.Group){
     const configured=new Set<THREE.Material>();
-    for(const[id,group]of model.groups)group.traverse(o=>{if(!(o instanceof THREE.Mesh))return;const m=o.material as THREE.MeshStandardMaterial;if(configured.has(m))return;configured.add(m);
+    for(const group of root.children){const id=group.userData.component;group.traverse(o=>{if(!(o instanceof THREE.Mesh))return;const m=o.material as THREE.MeshStandardMaterial;if(configured.has(m))return;configured.add(m);
       const roof=['lining','service','crosspassage'].includes(id),roofY=id==='service'?-12:id==='crosspassage'?-.8:0;
       m.onBeforeCompile=shader=>{
         shader.uniforms.openRoof=this.cutaway;
         shader.vertexShader=shader.vertexShader.replace('#include <common>',`#include <common>\nvarying vec3 tunnelWorld;${roof?'attribute float sectionHeight; varying float tunnelHeight;':''}`).replace('#include <worldpos_vertex>',`#include <worldpos_vertex>\nvec4 tp=vec4(transformed,1.);\n#ifdef USE_INSTANCING\ntp=instanceMatrix*tp;\n#endif\ntunnelWorld=(modelMatrix*tp).xyz;${roof?'tunnelHeight=sectionHeight;':''}`);
         shader.fragmentShader=shader.fragmentShader.replace('#include <common>',`#include <common>\nvarying vec3 tunnelWorld;uniform float openRoof;${roof?'varying float tunnelHeight;':''}`).replace('#include <color_fragment>',`#include <color_fragment>\n${roof?`if(openRoof>.5&&tunnelHeight>${roofY+.3})discard;`:''}\nfloat grain=fract(sin(dot(floor(tunnelWorld*18000.),vec3(12.9898,78.233,37.719)))*43758.5453);float patches=sin(tunnelWorld.x*1700.)*sin(tunnelWorld.y*1100.)*sin(tunnelWorld.z*2200.);diffuseColor.rgb*=.96+grain*.05+patches*.025;`);
       };m.customProgramCacheKey=()=>`tunnel-surface-${id}`;
-    });
-    model.root.scale.setScalar(.001);model.root.position.copy(origin);model.root.name=`tunnel-section-${index}`;
-    this.root.add(model.root);this.chunks.set(index,{model,start,end,center});this.highlight(this.selected);
+    });}
   }
   highlight(id:string){
     this.selected=id;
     for(const {model}of this.chunks.values()){
-      model.highlight(id);
       for(const[key,group]of model.groups)group.traverse(o=>{
         if(!(o instanceof THREE.Mesh))return;const m=o.material as THREE.MeshStandardMaterial;
         const ghost=!!id&&key!==id&&['lining','invert','walkways','service','crosspassage'].includes(key);
         const selected=key===id;
+        if(m.emissive&&key!=='lighting'){m.emissive.set(selected?'#224951':'#000000');m.emissiveIntensity=selected?.7:0;}
         m.transparent=ghost;m.opacity=ghost?.14:1;m.depthWrite=!ghost;m.depthTest=true;m.forceSinglePass=true;
         o.layers.set(selected?1:0);
       });
@@ -157,6 +187,7 @@ export class Underground {
     return this.alignment.point(center,x,y);
   }
   get activeSection(){return this.activeIndex;}
-  private clear(){this.chunks.forEach(c=>disposeObject(c.model.root));this.chunks.clear();this.root.clear();this.clip.value.set(1e6,-1e6);this.activeIndex=-1;}
-  dispose(){this.clear();}
+  private clear(release=true){if(release)this.chunks.forEach(c=>disposeObject(c.model.root));this.chunks.clear();this.root.clear();this.clip.value.set(1e6,-1e6);this.activeIndex=-1;}
+  get cachedCount(){return this.cache.size;}
+  dispose(){this.disposed=true;this.wanted.clear();this.cancelPending();this.clear(!this.stream);this.cache.forEach(c=>disposeObject(c.model.root));this.cache.clear();}
 }
